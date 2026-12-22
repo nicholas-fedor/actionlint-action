@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update dependency @types/node to v26.6.12 by @renovate[bot] in [#313](https://github.com/nicholas-fedor/actionlint-action/pull/313)
 - Update github actions by @renovate[bot] in [#317](https://github.com/nicholas-fedor/actionlint-action/pull/317)
 - Rebuild dist/index.js by @github-actions[bot] in [#319](https://github.com/nicholas-fedor/actionlint-action/pull/319)
 - Resolve dependency audit failures by @nicholas-fedor in [#315](https://github.com/nicholas-fedor/actionlint-action/pull/315)
