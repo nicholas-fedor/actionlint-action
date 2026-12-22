@@ -65,8 +65,8 @@ jobs:
           author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
           committer: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
           sign-commits: true
-          title: "chore: rebuild dist/index.js"
-          commit-message: "chore: rebuild dist/index.js"
+          title: "chore(dist): rebuild dist/index.js"
+          commit-message: "chore(dist): rebuild dist/index.js"
           body: "Automated rebuild of dist/index.js after source changes."
           delete-branch: true
 
