@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Pin README examples to the latest release by @nicholas-fedor in [#327](https://github.com/nicholas-fedor/actionlint-action/pull/327)
 - Release only after the bundle is rebuilt by @nicholas-fedor in [#325](https://github.com/nicholas-fedor/actionlint-action/pull/325)
 
 ## [1.0.20] - 2026-12-22
