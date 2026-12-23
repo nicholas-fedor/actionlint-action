@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Release only after the bundle is rebuilt by @nicholas-fedor in [#325](https://github.com/nicholas-fedor/actionlint-action/pull/325)
+
+## [1.0.20] - 2026-12-22
+
+### Changed
+
 - Skip pull request runs for changelog-only changes by @nicholas-fedor in [#291](https://github.com/nicholas-fedor/actionlint-action/pull/291)
 
 ### Chores
@@ -339,7 +345,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Compare Releases
 
-- [unreleased](https://github.com/nicholas-fedor/actionlint-action/compare/v1.0.19...HEAD)
+- [unreleased](https://github.com/nicholas-fedor/actionlint-action/compare/v1.0.20...HEAD)
+- [1.0.20](https://github.com/nicholas-fedor/actionlint-action/compare/v1.0.19...v1.0.20)
 - [1.0.19](https://github.com/nicholas-fedor/actionlint-action/compare/v1.0.18...v1.0.19)
 - [1.0.18](https://github.com/nicholas-fedor/actionlint-action/compare/v1.0.17...v1.0.18)
 - [1.0.17](https://github.com/nicholas-fedor/actionlint-action/compare/v1.0.16...v1.0.17)
