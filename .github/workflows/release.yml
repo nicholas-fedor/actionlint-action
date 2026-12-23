@@ -6,10 +6,94 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions: read-all
+permissions:
+  contents: read
+
+# Shared with the Update Changelog workflow. A release is skipped if main moves while it runs, so
+# workflows that merge into main take turns.
+concurrency:
+  group: main-updates
+  queue: max
 
 jobs:
+  bundle:
+    name: Build dist/index.js
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Harden the Runner (Step Security)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install Dependencies
+        run: bun install
+
+      - name: Audit Dependencies
+        run: bun run audit
+
+      - name: Run Build
+        run: bun run build
+
+      - name: Check for Changes
+        id: check
+        run: |
+          if [ -n "$(git status --porcelain dist/index.js)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create Pull Request
+        if: steps.check.outputs.changed == 'true'
+        id: create_pr
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: chore/rebuild-dist
+          author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          committer: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          sign-commits: true
+          title: "chore(dist): rebuild dist/index.js"
+          commit-message: "chore(dist): rebuild dist/index.js"
+          body: "Automated rebuild of dist/index.js after source changes."
+          delete-branch: true
+
+      # The release job tags main, so this job ends only after the rebuilt bundle is merged. It tries
+      # up to 60 times, 10 seconds apart, while branch rules are still being evaluated.
+      - name: Merge Pull Request
+        if: steps.create_pr.outputs.pull-request-number
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PULL_REQUEST_NUMBER: ${{ steps.create_pr.outputs.pull-request-number }}
+        run: |
+          for _ in {1..60}; do
+            if gh pr merge --squash "${PULL_REQUEST_NUMBER}"; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Pull request #${PULL_REQUEST_NUMBER} could not be merged"
+          exit 1
+
   release:
+    name: Release
+    needs: bundle
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -22,13 +106,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           fetch-depth: 0
           persist-credentials: true
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: .bun-version
 
       - name: Install Dependencies
         run: bun install

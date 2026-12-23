@@ -29,12 +29,11 @@
       ]
     },
     "@semantic-release/release-notes-generator",
-    ["@semantic-release/exec", { "prepareCmd": "bun run build" }],
-    "@semantic-release/github",
     [
-      "@semantic-release/git",
+      "@semantic-release/github",
       {
-        "assets": ["dist/index.js"]
+        "successCommentCondition": false,
+        "failCommentCondition": false
       }
     ]
   ]
