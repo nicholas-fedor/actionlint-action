@@ -14,7 +14,7 @@ runs:
   using: composite
   steps:
     # Merging is refused while branch rules are still being evaluated, so it is tried up to 60 times,
-    # 10 seconds apart.
+    # 10 seconds apart. Waiting cannot help a closed or conflicting pull request, so those fail at once.
     - name: Merge
       shell: bash
       env:
@@ -25,6 +25,10 @@ runs:
         for _ in {1..60}; do
           if gh pr merge --squash "${PULL_REQUEST_NUMBER}"; then
             exit 0
+          fi
+          if [ "$(gh pr view "${PULL_REQUEST_NUMBER}" --json state,mergeable \
+            --jq '.state == "CLOSED" or .mergeable == "CONFLICTING"')" = "true" ]; then
+            break
           fi
           sleep 10
         done
