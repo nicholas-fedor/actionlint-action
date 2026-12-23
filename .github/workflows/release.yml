@@ -73,23 +73,13 @@ jobs:
           body: "Automated rebuild of dist/index.js after source changes."
           delete-branch: true
 
-      # The release job tags main, so this job ends only after the rebuilt bundle is merged. It tries
-      # up to 60 times, 10 seconds apart, while branch rules are still being evaluated.
+      # The release job tags main, so the rebuilt bundle has to be merged first.
       - name: Merge Pull Request
         if: steps.create_pr.outputs.pull-request-number
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          PULL_REQUEST_NUMBER: ${{ steps.create_pr.outputs.pull-request-number }}
-        run: |
-          for _ in {1..60}; do
-            if gh pr merge --squash "${PULL_REQUEST_NUMBER}"; then
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "::error::Pull request #${PULL_REQUEST_NUMBER} could not be merged"
-          exit 1
+        uses: ./.github/actions/merge-pull-request
+        with:
+          pull-request-number: ${{ steps.create_pr.outputs.pull-request-number }}
+          token: ${{ secrets.GITHUB_TOKEN }}
 
   release:
     name: Release
@@ -131,3 +121,56 @@ jobs:
           DEBUG: "semantic-release:*"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bun run release
+
+  readme:
+    name: Pin README.md to the latest release
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Harden the Runner (Step Security)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Update Pinned Version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="$(gh release view --json tagName --jq .tagName)"
+          pin="${GITHUB_REPOSITORY}@$(git rev-parse "${tag}^{commit}") # ${tag}"
+          sed -i -E "s|(uses: )${GITHUB_REPOSITORY}@.*|\1${pin}|" README.md
+          if ! grep -qF "uses: ${pin}" README.md; then
+            echo "::error::README.md has no example that uses ${GITHUB_REPOSITORY}"
+            exit 1
+          fi
+
+      - name: Create Pull Request
+        id: create_pr
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: docs/pin-latest-release
+          author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          committer: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          sign-commits: true
+          title: "docs(readme): pin examples to the latest release"
+          commit-message: "docs(readme): pin examples to the latest release"
+          body: "Automated update of the pinned version in the README.md examples."
+          delete-branch: true
+
+      - name: Merge Pull Request
+        if: steps.create_pr.outputs.pull-request-number
+        uses: ./.github/actions/merge-pull-request
+        with:
+          pull-request-number: ${{ steps.create_pr.outputs.pull-request-number }}
+          token: ${{ secrets.GITHUB_TOKEN }}

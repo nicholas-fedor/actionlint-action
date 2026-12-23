@@ -60,13 +60,9 @@ jobs:
           body: "Automated changelog update"
           delete-branch: true
 
-      - name: Enable auto-merge
-        if: "${{ steps.create_pr.outputs.pull-request-number }}"
-        run: |
-          pr_number="${{ steps.create_pr.outputs.pull-request-number }}"
-          if ! gh pr merge --auto --squash "$pr_number"; then
-            echo "Auto-merge is unavailable; merging the clean pull request directly"
-            gh pr merge --squash "$pr_number"
-          fi
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Merge Pull Request
+        if: steps.create_pr.outputs.pull-request-number
+        uses: ./.github/actions/merge-pull-request
+        with:
+          pull-request-number: ${{ steps.create_pr.outputs.pull-request-number }}
+          token: ${{ secrets.GITHUB_TOKEN }}

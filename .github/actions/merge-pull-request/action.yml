@@ -1,0 +1,32 @@
+name: Merge Pull Request
+
+description: Squash merges a pull request and finishes only once it is merged
+
+inputs:
+  pull-request-number:
+    description: Number of the pull request to merge
+    required: true
+  token:
+    description: GitHub token with write access to contents and pull requests
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Merging is refused while branch rules are still being evaluated, so it is tried up to 60 times,
+    # 10 seconds apart.
+    - name: Merge
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        PULL_REQUEST_NUMBER: ${{ inputs.pull-request-number }}
+      run: |
+        for _ in {1..60}; do
+          if gh pr merge --squash "${PULL_REQUEST_NUMBER}"; then
+            exit 0
+          fi
+          sleep 10
+        done
+        echo "::error::Pull request #${PULL_REQUEST_NUMBER} could not be merged"
+        exit 1
