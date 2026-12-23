@@ -26,10 +26,10 @@ runs:
           if gh pr merge --squash "${PULL_REQUEST_NUMBER}"; then
             exit 0
           fi
-          if [ "$(gh pr view "${PULL_REQUEST_NUMBER}" --json state,mergeable \
-            --jq '.state == "CLOSED" or .mergeable == "CONFLICTING"')" = "true" ]; then
-            break
-          fi
+          case "$(gh pr view "${PULL_REQUEST_NUMBER}" --json state,mergeable --jq '.state + " " + .mergeable')" in
+            MERGED*) exit 0 ;;
+            CLOSED* | *CONFLICTING) break ;;
+          esac
           sleep 10
         done
         echo "::error::Pull request #${PULL_REQUEST_NUMBER} could not be merged"
