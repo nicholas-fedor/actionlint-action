@@ -10,8 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Pin examples to the latest release by @github-actions[bot] in [#329](https://github.com/nicholas-fedor/actionlint-action/pull/329)
 - Pin README examples to the latest release by @nicholas-fedor in [#327](https://github.com/nicholas-fedor/actionlint-action/pull/327)
 - Release only after the bundle is rebuilt by @nicholas-fedor in [#325](https://github.com/nicholas-fedor/actionlint-action/pull/325)
+
+### Chores
+
+- Update codecov/codecov-action action to v7.2.0 by @renovate[bot] in [#330](https://github.com/nicholas-fedor/actionlint-action/pull/330)
 
 ## [1.0.20] - 2026-12-22
 
