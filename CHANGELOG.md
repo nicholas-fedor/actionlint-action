@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Lock file maintenance by @renovate[bot] in [#332](https://github.com/nicholas-fedor/actionlint-action/pull/332)
 - Update codecov/codecov-action action to v7.2.0 by @renovate[bot] in [#330](https://github.com/nicholas-fedor/actionlint-action/pull/330)
 
 ## [1.0.20] - 2026-12-22
