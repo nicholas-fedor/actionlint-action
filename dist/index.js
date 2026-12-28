@@ -297,6 +297,7 @@ var require_symbols = __commonJS(function(exports, module) {
     kQueued: /* @__PURE__ */ Symbol("queued"),
     kFree: /* @__PURE__ */ Symbol("free"),
     kConnected: /* @__PURE__ */ Symbol("connected"),
+    kHasConnectedClient: /* @__PURE__ */ Symbol("has connected client"),
     kClosed: /* @__PURE__ */ Symbol("closed"),
     kNeedDrain: /* @__PURE__ */ Symbol("need drain"),
     kReset: /* @__PURE__ */ Symbol("reset"),
@@ -323,6 +324,7 @@ var require_symbols = __commonJS(function(exports, module) {
     kMaxResponseSize: /* @__PURE__ */ Symbol("max response size"),
     kHTTP2Session: /* @__PURE__ */ Symbol("http2Session"),
     kHTTP2Options: /* @__PURE__ */ Symbol("http2 options"),
+    kQueuedAbort: /* @__PURE__ */ Symbol("queued abort"),
     kHTTP2SessionState: /* @__PURE__ */ Symbol("http2Session state"),
     kRetryHandlerDefaultRetry: /* @__PURE__ */ Symbol("retry agent default retry"),
     kConstruct: /* @__PURE__ */ Symbol("constructable"),
@@ -340,7 +342,8 @@ var require_symbols = __commonJS(function(exports, module) {
     kNoProxyAgent: /* @__PURE__ */ Symbol("no proxy agent"),
     kHttpProxyAgent: /* @__PURE__ */ Symbol("http proxy agent"),
     kHttpsProxyAgent: /* @__PURE__ */ Symbol("https proxy agent"),
-    kSocks5ProxyAgent: /* @__PURE__ */ Symbol("socks5 proxy agent")
+    kSocks5ProxyAgent: /* @__PURE__ */ Symbol("socks5 proxy agent"),
+    kInterceptorKind: /* @__PURE__ */ Symbol("interceptor kind")
   };
 });
 
@@ -1193,7 +1196,9 @@ var require_util = __commonJS(function(exports, module) {
   }
   function noop() {}
   function wrapRequestBody(body) {
-    if (isStream(body)) {
+    if (body instanceof BodyAsyncIterable || Array.isArray(body)) {
+      return body;
+    } else if (isStream(body)) {
       if (bodyLength(body) === 0) {
         body.on("data", function() {
           assert(false);
@@ -1923,6 +1928,10 @@ var require_util = __commonJS(function(exports, module) {
     __proto__: null,
     enumerable: true
   };
+  var kNonEnumerableProperty = {
+    __proto__: null,
+    enumerable: false
+  };
   var normalizedMethodRecordsBase = {
     delete: "DELETE",
     DELETE: "DELETE",
@@ -1948,6 +1957,7 @@ var require_util = __commonJS(function(exports, module) {
   Object.setPrototypeOf(normalizedMethodRecords, null);
   module.exports = {
     kEnumerableProperty,
+    kNonEnumerableProperty,
     isDisturbed,
     isBlobLike,
     parseOrigin,
@@ -3583,7 +3593,7 @@ var require_util2 = __commonJS(function(exports, module) {
     }
     return url;
   }
-  var isPotentialleTrustworthyIPv4 = RegExp.prototype.test.bind(/^127\.(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)\.){2}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)$/);
+  var isPotentiallyTrustworthyIPv4 = RegExp.prototype.test.bind(/^127\.(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)\.){2}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)$/);
   var isPotentiallyTrustworthyIPv6 = RegExp.prototype.test.bind(/^(?:(?:0{1,4}:){7}|(?:0{1,4}:){1,6}:|::)0{0,3}1$/);
   function isOriginIPPotentiallyTrustworthy(origin) {
     if (origin.includes(":")) {
@@ -3592,7 +3602,7 @@ var require_util2 = __commonJS(function(exports, module) {
       }
       return isPotentiallyTrustworthyIPv6(origin);
     }
-    return isPotentialleTrustworthyIPv4(origin);
+    return isPotentiallyTrustworthyIPv4(origin);
   }
   function isOriginPotentiallyTrustworthy(origin) {
     if (origin == null || origin === "null") {
@@ -4189,18 +4199,10 @@ var require_formdata = __commonJS(function(exports, module) {
       }
     }
     [nodeUtil.inspect.custom](depth, options) {
-      const state = this.#state.reduce((a, b) => {
-        if (a[b.name]) {
-          if (Array.isArray(a[b.name])) {
-            a[b.name].push(b.value);
-          } else {
-            a[b.name] = [a[b.name], b.value];
-          }
-        } else {
-          a[b.name] = b.value;
-        }
-        return a;
-      }, { __proto__: null });
+      const state = Object.groupBy(this.#state, ({ name }) => name);
+      for (const [name, entries] of Object.entries(state)) {
+        state[name] = entries.length === 1 ? entries[0].value : entries.map(({ value }) => value);
+      }
       options.depth ??= depth;
       options.colors ??= true;
       const output = nodeUtil.formatWithOptions(options, state);
@@ -4292,6 +4294,7 @@ var require_request = __commonJS(function(exports, module) {
   var kHandler = /* @__PURE__ */ Symbol("handler");
   var kController = /* @__PURE__ */ Symbol("controller");
   var kResume = /* @__PURE__ */ Symbol("resume");
+  function noop() {}
 
   class RequestController {
     #paused = false;
@@ -4611,10 +4614,19 @@ var require_request = __commonJS(function(exports, module) {
         this.endHandler = null;
       }
     }
+    onQueuedAbort(reason) {
+      this[kController] = createAbortedController(reason);
+      return this.onResponseError(reason);
+    }
     addHeader(key, value) {
       processHeader(this, key, value);
       return this;
     }
+  }
+  function createAbortedController(reason) {
+    const controller = new RequestController(noop);
+    controller.abort(reason);
+    return controller;
   }
   function processHeader(request, key, val) {
     if (val && (typeof val === "object" && !Array.isArray(val))) {
@@ -4712,12 +4724,14 @@ var require_request = __commonJS(function(exports, module) {
     return isFormData(body);
   }
   module.exports = Request;
+  module.exports.createAbortedController = createAbortedController;
 });
 
 // node_modules/undici/lib/dispatcher/dispatcher.js
 var require_dispatcher = __commonJS(function(exports, module) {
   var EventEmitter = __require("node:events");
-  var { kOriginless, kUrl } = require_symbols();
+  var { InvalidArgumentError } = require_errors();
+  var { kOriginless, kUrl, kInterceptorKind } = require_symbols();
 
   class Dispatcher extends EventEmitter {
     dispatch() {
@@ -4733,6 +4747,7 @@ var require_dispatcher = __commonJS(function(exports, module) {
       const interceptors = Array.isArray(args[0]) ? args[0] : args;
       const interceptorOrigin = this[kOriginless] === true ? null : this[kUrl]?.origin;
       let dispatch = this.dispatch.bind(this);
+      const orderSensitiveKinds = [];
       for (const interceptor of interceptors) {
         if (interceptor == null) {
           continue;
@@ -4740,10 +4755,18 @@ var require_dispatcher = __commonJS(function(exports, module) {
         if (typeof interceptor !== "function") {
           throw new TypeError(`invalid interceptor, expected function received ${typeof interceptor}`);
         }
+        if (interceptor[kInterceptorKind] != null) {
+          orderSensitiveKinds.push(interceptor[kInterceptorKind]);
+        }
         dispatch = interceptor(dispatch, interceptorOrigin);
         if (dispatch == null || typeof dispatch !== "function" || dispatch.length !== 2) {
           throw new TypeError("invalid interceptor");
         }
+      }
+      const cacheIndex = orderSensitiveKinds.indexOf("cache");
+      const redirectIndex = orderSensitiveKinds.indexOf("redirect");
+      if (cacheIndex !== -1 && redirectIndex !== -1 && cacheIndex < redirectIndex) {
+        throw new InvalidArgumentError("the cache interceptor must be composed after the redirect interceptor; composing the cache before the redirect disables the cache's cross-origin and credential redirect guards (GHSA-75VM-9G8F-99J4, GHSA-MQG3-3V4R-CM32, GHSA-4W7W-5XRC-9H26, GHSA-7XG3-FPHP-28HG)");
       }
       const originalDispatch = dispatch;
       const self = this;
@@ -4770,7 +4793,7 @@ var require_dispatcher_base = __commonJS(function(exports, module) {
     ClientClosedError,
     InvalidArgumentError
   } = require_errors();
-  var { kDestroy, kClose, kClosed, kDestroyed, kDispatch } = require_symbols();
+  var { kDestroy, kClose, kClosed, kDestroyed, kDispatch, kConnected, kHasConnectedClient } = require_symbols();
   var { defaultWebSocketMaxFragments, defaultWebSocketMaxPayloadSize } = require_constants();
   var kOnDestroyed = /* @__PURE__ */ Symbol("onDestroyed");
   var kOnClosed = /* @__PURE__ */ Symbol("onClosed");
@@ -4803,6 +4826,9 @@ var require_dispatcher_base = __commonJS(function(exports, module) {
     }
     get closed() {
       return this[kClosed];
+    }
+    get [kHasConnectedClient]() {
+      return this[kConnected] > 0;
     }
     close(callback) {
       if (callback === undefined) {
@@ -4901,7 +4927,7 @@ var require_dispatcher_base = __commonJS(function(exports, module) {
           throw err;
         }
         handler.onResponseError(null, err);
-        return false;
+        return true;
       }
     }
   }
@@ -7532,7 +7558,7 @@ var require_parser_h1 = __commonJS(function(exports, module) {
   var EVENT_RANGE_SIZE = 9;
   var EVENT_HEADERS_SIZE = 19;
   var miloPackage;
-  var useWasmSIMD = process.arch !== "ppc64";
+  var useWasmSIMD = process.arch !== "riscv64" && process.arch !== "ppc64";
   if (process.env.UNDICI_NO_WASM_SIMD === "1") {
     useWasmSIMD = false;
   } else if (process.env.UNDICI_NO_WASM_SIMD === "0") {
@@ -8650,14 +8676,35 @@ ${normalizeLinefeeds(value)}\r
       if (util.isDisturbed(object) || object.locked) {
         throw new TypeError("Response body object should not be disturbed or locked");
       }
-      stream = webidl.is.ReadableStream(object) ? object : ReadableStream.from(object).pipeThrough(new TransformStream({
-        transform(chunk, controller) {
-          const bytes = isUint8Array(chunk) ? chunk : Buffer.from(chunk);
-          if (bytes.byteLength) {
-            controller.enqueue(bytes);
+      if (webidl.is.ReadableStream(object)) {
+        stream = object;
+      } else {
+        const reader = ReadableStream.from(object).getReader();
+        let cancelled = false;
+        stream = new ReadableStream({
+          async pull(controller) {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (cancelled) {
+                return;
+              }
+              if (done) {
+                controller.close();
+                return;
+              }
+              const bytes = isUint8Array(value) ? value : Buffer.from(value);
+              if (bytes.byteLength) {
+                controller.enqueue(bytes);
+                return;
+              }
+            }
+          },
+          cancel(reason) {
+            cancelled = true;
+            return reader.cancel(reason);
           }
-        }
-      }));
+        }, { highWaterMark: 0 });
+      }
     }
     if (typeof source === "string" || isUint8Array(source)) {
       action = () => source;
@@ -8875,6 +8922,7 @@ var require_client_h1 = __commonJS(function(exports, module) {
   var kIdleSocketValidation = /* @__PURE__ */ Symbol("kIdleSocketValidation");
   var kIdleSocketValidationTimeout = /* @__PURE__ */ Symbol("kIdleSocketValidationTimeout");
   var kSocketUsed = /* @__PURE__ */ Symbol("kSocketUsed");
+  var kIdleSince = /* @__PURE__ */ Symbol("kIdleSince");
   var kTypeOfService = /* @__PURE__ */ Symbol("kTypeOfService");
   var extractBody;
   function lazyllhttp() {
@@ -8884,7 +8932,9 @@ var require_client_h1 = __commonJS(function(exports, module) {
     const llhttpWasmData = process.env.JEST_WORKER_ID ? require_llhttp_wasm() : undefined;
     let mod;
     let useWasmSIMD = true;
-    if (process.arch === "ppc64") {
+    if (process.arch === "riscv64") {
+      useWasmSIMD = false;
+    } else if (process.arch === "ppc64") {
       const [major, minor] = process.versions.node.split(".").map((n) => parseInt(n, 10));
       if (major < 24 || major === 24 && minor < 12) {
         useWasmSIMD = false;
@@ -9261,10 +9311,6 @@ var require_client_h1 = __commonJS(function(exports, module) {
       if (this.statusCode >= 200) {
         const bodyTimeout = request.bodyTimeout != null ? request.bodyTimeout : client[kBodyTimeout];
         this.setTimeout(bodyTimeout, TIMEOUT_BODY);
-      } else if (this.timeout) {
-        if (this.timeout.refresh) {
-          this.timeout.refresh();
-        }
       }
       if (request.method === "CONNECT") {
         assert(client[kRunning] === 1);
@@ -9478,6 +9524,7 @@ var require_client_h1 = __commonJS(function(exports, module) {
       return;
     }
     this[kError] = err;
+    util.destroy(this);
     this[kClient][kOnError](err);
   }
   function onHttpSocketReadable() {
@@ -9545,6 +9592,10 @@ var require_client_h1 = __commonJS(function(exports, module) {
       }
     });
   }
+  function isIdleSocketExpired(socket) {
+    const parser = socket[kParser];
+    return parser.timeoutType === TIMEOUT_KEEP_ALIVE && parser.timeoutValue > 0 && performance.now() - socket[kIdleSince] >= parser.timeoutValue;
+  }
   function resumeH1(client) {
     const socket = client[kSocket];
     if (socket && !socket.destroyed) {
@@ -9556,6 +9607,10 @@ var require_client_h1 = __commonJS(function(exports, module) {
       } else if (socket[kNoRef] && socket.ref) {
         socket.ref();
         socket[kNoRef] = false;
+      }
+      if (client[kRunning] === 0 && client[kPending] > 0 && isIdleSocketExpired(socket)) {
+        util.destroy(socket, new InformationalError("socket idle timeout"));
+        return;
       }
       if (client[kRunning] === 0 && client[kPending] > 0 && socket[kSocketUsed]) {
         if (socket[kIdleSocketValidation] === 0) {
@@ -9582,6 +9637,7 @@ var require_client_h1 = __commonJS(function(exports, module) {
       }
       if (client[kSize] === 0) {
         if (socket[kParser].timeoutType !== TIMEOUT_KEEP_ALIVE) {
+          socket[kIdleSince] = performance.now();
           socket[kParser].setTimeout(client[kKeepAliveTimeoutValue], TIMEOUT_KEEP_ALIVE);
         }
       } else if (client[kRunning] > 0 && socket[kParser].statusCode < 200) {
@@ -10075,11 +10131,12 @@ var require_client_h2 = __commonJS(function(exports, module) {
     kHTTP2Stream,
     kHTTP2SessionState,
     kHTTP2Options,
-    kMaxResponseSize
+    kMaxResponseSize,
+    kMaxRequests,
+    kCounter
   } = require_symbols();
   var { channels } = require_diagnostics();
   var kOpenStreams = /* @__PURE__ */ Symbol("open streams");
-  var kRequestStreamId = /* @__PURE__ */ Symbol("request stream id");
   var kRequestStream = /* @__PURE__ */ Symbol("request stream");
   var kRequestStreamCleanup = /* @__PURE__ */ Symbol("request stream cleanup");
   var kRequestStreamState = /* @__PURE__ */ Symbol("request stream state");
@@ -10087,6 +10144,8 @@ var require_client_h2 = __commonJS(function(exports, module) {
   var kGoAwayReplayAttempts = /* @__PURE__ */ Symbol("goaway replay attempts");
   var kRefusedStreamRetry = /* @__PURE__ */ Symbol("refused stream retry");
   var MAX_GOAWAY_REPLAY_ATTEMPTS = 1;
+  var HTTP2_FRAME_TYPE_HEADERS = 1;
+  var MIN_PROBE_TIMEOUT = 1000;
   var extractBody;
   var http2;
   try {
@@ -10104,7 +10163,9 @@ var require_client_h2 = __commonJS(function(exports, module) {
       HTTP2_HEADER_EXPECT,
       HTTP2_HEADER_STATUS,
       HTTP2_HEADER_PROTOCOL,
+      NGHTTP2_CANCEL,
       NGHTTP2_NO_ERROR,
+      NGHTTP2_PROTOCOL_ERROR,
       NGHTTP2_REFUSED_STREAM
     }
   } = http2;
@@ -10136,14 +10197,14 @@ var require_client_h2 = __commonJS(function(exports, module) {
       if (request == null) {
         continue;
       }
-      if (typeof request[kRequestStreamId] !== "number" || request[kRequestStreamId] > maxAcceptedStreamID) {
+      const streamId = request[kRequestStream]?.id;
+      if (typeof streamId !== "number" || streamId > maxAcceptedStreamID) {
         return i;
       }
     }
     return client[kPendingIdx];
   }
   function detachRequestFromStream(request) {
-    request[kRequestStreamId] = null;
     request[kRequestStream] = null;
     request[kRequestStreamCleanup] = null;
   }
@@ -10152,7 +10213,6 @@ var require_client_h2 = __commonJS(function(exports, module) {
     const previousStream = request[kRequestStream];
     detachRequestFromStream(request);
     previousCleanup?.(previousStream);
-    request[kRequestStreamId] = stream.id;
     request[kRequestStream] = stream;
     request[kRequestStreamCleanup] = cleanup;
   }
@@ -10196,6 +10256,23 @@ var require_client_h2 = __commonJS(function(exports, module) {
     request[kGoAwayReplayAttempts] = attempts;
     return attempts <= MAX_GOAWAY_REPLAY_ATTEMPTS;
   }
+  function refuseHeldRequests(client, err) {
+    const queue = client[kQueue];
+    const failed = [];
+    let j = client[kPendingIdx];
+    for (let i = client[kPendingIdx];i < queue.length; i++) {
+      const request = queue[i];
+      if (request != null && !registerGoAwayRefusal(request)) {
+        failed.push(request);
+      } else {
+        queue[j++] = request;
+      }
+    }
+    queue.length = j;
+    for (let i = 0;i < failed.length; i++) {
+      util.errorRequest(client, failed[i], err);
+    }
+  }
   function closeStream(stream, code = NGHTTP2_REFUSED_STREAM) {
     if (stream != null && !stream.destroyed && !stream.closed) {
       try {
@@ -10220,7 +10297,8 @@ var require_client_h2 = __commonJS(function(exports, module) {
       closeStreamSession(stream);
     }
     if (!stream.destroyed && !stream.closed) {
-      stream.once("error", noop);
+      stream.off("error", noop);
+      stream.on("error", noop);
     }
   }
   function connectH2(client, socket) {
@@ -10242,14 +10320,18 @@ var require_client_h2 = __commonJS(function(exports, module) {
     session[kHTTP2SessionState] = {
       idleTimeout: null,
       noStreamsTimeout: null,
+      probeTimeout: null,
+      retiring: false,
       refed: true,
       ping: {
-        interval: client[kHTTP2Options].pingInterval === 0 ? null : setInterval(onHttp2SendPing, client[kHTTP2Options].pingInterval, session).unref()
+        interval: client[kHTTP2Options].pingInterval === 0 ? null : setInterval(onHttp2SendPing, client[kHTTP2Options].pingInterval, session).unref(),
+        pending: false
       }
     };
     session[kReceivedGoAway] = false;
     session[kEnableConnectProtocol] = false;
     session[kRemoteSettings] = false;
+    client[kMaxConcurrentStreams] = Math.min(client[kHTTP2Options].maxConcurrentStreams, 100);
     if (http2ConnectionWindowSize) {
       util.addListener(session, "connect", applyConnectionWindowSize.bind(session, http2ConnectionWindowSize));
     }
@@ -10286,7 +10368,18 @@ var require_client_h2 = __commonJS(function(exports, module) {
         return socket.destroyed;
       },
       busy(request) {
-        if (session[kRemoteSettings] === false && client[kRunning] > 0) {
+        if (session[kHTTP2SessionState].retiring) {
+          return true;
+        }
+        if (session[kRemoteSettings] === false) {
+          if (request == null) {
+            if (client[kSize] > 0)
+              return true;
+          } else if (client[kRunning] > 0 && (request[kRefusedStreamRetry] || !canReplayRequest(request))) {
+            return true;
+          }
+        }
+        if (session[kHTTP2SessionState].probeTimeout != null) {
           return true;
         }
         if (client[kRunning] >= client[kMaxConcurrentStreams]) {
@@ -10322,6 +10415,7 @@ var require_client_h2 = __commonJS(function(exports, module) {
     const socket = client[kSocket];
     const session = client[kHTTP2Session];
     if (socket?.destroyed === false) {
+      const { retiring } = session[kHTTP2SessionState];
       if (session[kOpenStreams] === 0 && client[kSize] === 0) {
         unrefH2Session(session);
       } else {
@@ -10332,7 +10426,7 @@ var require_client_h2 = __commonJS(function(exports, module) {
       } else {
         clearHttp2IdleTimeout(session);
       }
-      if (client[kMaxConcurrentStreams] === 0 && client[kRunning] === 0 && client[kPending] > 0) {
+      if (!retiring && client[kMaxConcurrentStreams] === 0 && client[kRunning] === 0 && client[kPending] > 0) {
         setNoStreamsTimeout(session);
       } else {
         clearNoStreamsTimeout(session);
@@ -10369,6 +10463,44 @@ var require_client_h2 = __commonJS(function(exports, module) {
         util.errorRequest(client, requests[i], err);
       }
     }
+    session[kError] = err;
+    resetHttp2Session(session, err);
+  }
+  function probeHttp2Session(session, timeout) {
+    const state = session[kHTTP2SessionState];
+    if (state.probeTimeout != null || session.closed || session.destroyed) {
+      return;
+    }
+    try {
+      session.ping(onHttp2ProbeAck.bind(session));
+    } catch {
+      return;
+    }
+    state.probeTimeout = setTimeout(onHttp2ProbeTimeout, Math.max(timeout, MIN_PROBE_TIMEOUT), session).unref();
+  }
+  function clearHttp2ProbeTimeout(session) {
+    const state = session[kHTTP2SessionState];
+    if (state?.probeTimeout != null) {
+      clearTimeout(state.probeTimeout);
+      state.probeTimeout = null;
+    }
+  }
+  function onHttp2ProbeAck() {
+    if (this[kHTTP2SessionState].probeTimeout == null) {
+      return;
+    }
+    clearHttp2ProbeTimeout(this);
+    this[kClient][kResume]();
+  }
+  function onHttp2ProbeTimeout(session) {
+    session[kHTTP2SessionState].probeTimeout = null;
+    if (session.closed || session.destroyed) {
+      return;
+    }
+    resetUnresponsiveHttp2Session(session);
+  }
+  function resetUnresponsiveHttp2Session(session) {
+    const err = new SocketError("HTTP/2: connection unresponsive", util.getSocketInfo(session[kSocket]));
     session[kError] = err;
     resetHttp2Session(session, err);
   }
@@ -10415,7 +10547,7 @@ var require_client_h2 = __commonJS(function(exports, module) {
   function onHttp2RemoteSettings(settings) {
     const client = this[kClient];
     const localMaxConcurrentStreams = client[kHTTP2Options].maxConcurrentStreams;
-    const remoteMaxConcurrentStreams = settings.maxConcurrentStreams ?? client[kMaxConcurrentStreams] ?? localMaxConcurrentStreams;
+    const remoteMaxConcurrentStreams = settings.maxConcurrentStreams ?? (this[kRemoteSettings] ? client[kMaxConcurrentStreams] : localMaxConcurrentStreams);
     client[kMaxConcurrentStreams] = Math.min(remoteMaxConcurrentStreams, localMaxConcurrentStreams);
     if (this[kRemoteSettings] === true && this[kEnableConnectProtocol] === true && settings.enableConnectProtocol === false) {
       const err = new InformationalError("HTTP/2: Server disabled extended CONNECT protocol against RFC-8441");
@@ -10434,13 +10566,19 @@ var require_client_h2 = __commonJS(function(exports, module) {
       state.ping.interval = null;
       return;
     }
+    if (state.ping.pending) {
+      resetUnresponsiveHttp2Session(session);
+      return;
+    }
+    state.ping.pending = true;
     session.ping(onPing.bind(session));
     function onPing(err, duration) {
+      state.ping.pending = false;
       const client = this[kClient];
       const socket = this[kSocket];
       if (err != null) {
         const error = new InformationalError(`HTTP/2: "PING" errored - type ${err.message}`);
-        socket[kError] = error;
+        socket[kError] ??= error;
         client[kOnError](error);
       } else {
         client.emit("ping", duration);
@@ -10471,6 +10609,7 @@ var require_client_h2 = __commonJS(function(exports, module) {
     this[kReceivedGoAway] = true;
     const err = getGoAwayError(this, errorCode);
     const client = this[kClient];
+    const held = client[kRunning] === 0 && !this[kHTTP2SessionState]?.retiring;
     const previousPendingIdx = client[kPendingIdx];
     const pendingIdx = getGoAwayPendingIdx(client, lastStreamID);
     const retriableRequests = [];
@@ -10487,14 +10626,12 @@ var require_client_h2 = __commonJS(function(exports, module) {
         }
       }
     }
-    for (let i = 0;i < streamsToClose.length; i++) {
-      closeStream(streamsToClose[i]);
-    }
     if (pendingIdx !== previousPendingIdx) {
       const remainingPendingRequests = client[kQueue].slice(previousPendingIdx);
       client[kQueue].length = pendingIdx;
       client[kQueue].push(...retriableRequests, ...remainingPendingRequests);
     }
+    client[kPendingIdx] = pendingIdx;
     if (client[kHTTP2Session] === this) {
       client[kSocket] = null;
       client[kHTTPContext] = null;
@@ -10505,10 +10642,16 @@ var require_client_h2 = __commonJS(function(exports, module) {
     }
     clearHttp2IdleTimeout(this);
     clearNoStreamsTimeout(this);
+    clearHttp2ProbeTimeout(this);
+    for (let i = 0;i < streamsToClose.length; i++) {
+      closeStream(streamsToClose[i]);
+    }
     if (!this.closed && !this.destroyed) {
       this.close();
     }
-    client[kPendingIdx] = pendingIdx;
+    if (held) {
+      refuseHeldRequests(client, err);
+    }
     client.emit("disconnect", client[kUrl], [client], err);
     client[kResume]();
   }
@@ -10522,6 +10665,7 @@ var require_client_h2 = __commonJS(function(exports, module) {
     }
     clearHttp2IdleTimeout(this);
     clearNoStreamsTimeout(this);
+    clearHttp2ProbeTimeout(this);
     if (state.ping.interval != null) {
       clearInterval(state.ping.interval);
       state.ping.interval = null;
@@ -10552,8 +10696,12 @@ var require_client_h2 = __commonJS(function(exports, module) {
       client[kHTTP2Session] = null;
     }
     session.destroy(err);
+    const held = !session[kHTTP2SessionState].retiring && client[kRunning] === 0;
     client[kPendingIdx] = client[kRunningIdx];
     assert(client[kRunning] === 0);
+    if (held) {
+      refuseHeldRequests(client, err);
+    }
     client.emit("disconnect", client[kUrl], [client], err);
     client[kResume]();
   }
@@ -10565,7 +10713,7 @@ var require_client_h2 = __commonJS(function(exports, module) {
     this[kHTTP2Session]?.[kClient]?.[kOnError](err);
   }
   function onHttp2SocketEnd() {
-    util.destroy(this, new SocketError("other side closed", util.getSocketInfo(this)));
+    util.destroy(this, this[kError] ?? new SocketError("other side closed", util.getSocketInfo(this)));
   }
   function onSocketClose() {
     this[kClosed] = true;
@@ -10576,13 +10724,16 @@ var require_client_h2 = __commonJS(function(exports, module) {
     const client = session[kClient];
     stream[kHTTP2Session] = null;
     session[kOpenStreams] -= 1;
+    if (session[kOpenStreams] === 0 && session[kHTTP2SessionState].retiring && client[kHTTP2Session] === session && !session[kReceivedGoAway] && !session.closed && !session.destroyed) {
+      session[kSocket][kError] ??= new InformationalError("max requests per client reached");
+      session.close();
+    }
     if (session[kOpenStreams] === 0 && (client[kSize] === 0 || session[kReceivedGoAway])) {
       unrefH2Session(session);
       setHttp2IdleTimeout(session);
     }
   }
   function onUpgradeStreamClose() {
-    this.off("error", noop);
     const state = this[kRequestStreamState];
     this[kRequestStreamState] = null;
     failUpgradeStream(state, new InformationalError("HTTP/2: stream closed before response headers"));
@@ -10651,7 +10802,7 @@ var require_client_h2 = __commonJS(function(exports, module) {
     }
     removeUpgradeStreamListeners(stream);
     if (!stream.destroyed && !stream.closed) {
-      stream.once("error", noop);
+      stream.on("error", noop);
     }
   }
   function failUpgradeStream(state, err) {
@@ -10726,7 +10877,12 @@ var require_client_h2 = __commonJS(function(exports, module) {
   }
   function openStream(client, request, session, abort, headers, options) {
     try {
-      return session.request(headers, options);
+      const stream = session.request(headers, options);
+      const socket = session[kSocket];
+      if (socket[kMaxRequests] && ++socket[kCounter] >= socket[kMaxRequests]) {
+        session[kHTTP2SessionState].retiring = true;
+      }
+      return stream;
     } catch (err) {
       if (err?.code === "ERR_HTTP2_INVALID_SESSION" || err?.code === "ERR_HTTP2_GOAWAY_SESSION") {
         const wrappedErr = new SocketError(err.message, util.getSocketInfo(session[kSocket]));
@@ -10786,7 +10942,7 @@ var require_client_h2 = __commonJS(function(exports, module) {
       if (state.stream != null) {
         clearRequestStream(request);
         const stream = state.stream;
-        stream.close();
+        stream.close(NGHTTP2_CANCEL);
         if (!stream.destroyed) {
           util.destroy(stream);
         }
@@ -10945,7 +11101,7 @@ var require_client_h2 = __commonJS(function(exports, module) {
     }
     if (!stream.destroyed && !stream.closed) {
       removeRequestStreamListeners(stream);
-      stream.once("error", noop);
+      stream.on("error", noop);
     }
   }
   function onData(chunk) {
@@ -11058,13 +11214,25 @@ var require_client_h2 = __commonJS(function(exports, module) {
       return false;
     }
     request[kRefusedStreamRetry] = true;
+    requeueStreamRequest(client, state);
+    return true;
+  }
+  function retryUnsentStream(state) {
+    const { client, request, session } = state;
+    if (!session[kReceivedGoAway] || state.responseReceived || request.aborted || request.completed || !canReplayRequest(request) || !registerGoAwayRefusal(request)) {
+      return false;
+    }
+    requeueStreamRequest(client, state);
+    return true;
+  }
+  function requeueStreamRequest(client, state) {
+    const { request } = state;
     detachRequestStreamForClose(request);
     state.stream = null;
     state.requestFinalized = true;
     completeRequest(client, request);
     client[kQueue].splice(client[kPendingIdx], 0, request);
     client[kResume]();
-    return true;
   }
   function onError(err) {
     const stream = this;
@@ -11073,8 +11241,11 @@ var require_client_h2 = __commonJS(function(exports, module) {
       return;
     }
     stream.off("error", onError);
-    if (state.responseContentLength != null && state.bytesRead !== state.responseContentLength) {
-      err = new ResponseContentLengthMismatchError;
+    stream.on("error", noop);
+    if ((err.code === "ERR_HTTP2_ERROR" || err.code === "ERR_HTTP2_STREAM_ERROR" && stream.rstCode === NGHTTP2_PROTOCOL_ERROR) && state.responseContentLength != null && state.bytesRead !== state.responseContentLength) {
+      const mismatch = new ResponseContentLengthMismatchError;
+      mismatch.cause = err;
+      err = mismatch;
     }
     if (typeof stream.rstCode === "number" && stream.rstCode !== NGHTTP2_NO_ERROR) {
       err.http2ErrorCode = stream.rstCode;
@@ -11091,6 +11262,9 @@ var require_client_h2 = __commonJS(function(exports, module) {
       return;
     }
     stream.off("frameError", onFrameError);
+    if (type === HTTP2_FRAME_TYPE_HEADERS && retryUnsentStream(state)) {
+      return;
+    }
     state.abort(new InformationalError(`HTTP/2: "frameError" received - type ${type}, code ${code}`));
   }
   function onAborted() {
@@ -11103,7 +11277,9 @@ var require_client_h2 = __commonJS(function(exports, module) {
       return;
     }
     stream.off("timeout", onTimeout);
-    const err = state.responseReceived ? new BodyTimeoutError(`HTTP/2: "stream timeout after ${state.bodyTimeout}"`) : new HeadersTimeoutError(`HTTP/2: "headers timeout after ${state.headersTimeout}"`);
+    const { responseReceived, session, bodyTimeout, headersTimeout } = state;
+    const err = responseReceived ? new BodyTimeoutError(`HTTP/2: "stream timeout after ${bodyTimeout}"`) : new HeadersTimeoutError(`HTTP/2: "headers timeout after ${headersTimeout}"`);
+    probeHttp2Session(session, responseReceived ? bodyTimeout : headersTimeout);
     state.abort(err);
   }
   function onTrailers(trailers) {
@@ -11304,11 +11480,13 @@ var require_client = __commonJS(function(exports, module) {
     kHostAuthority,
     kResume,
     kHTTP2Options,
-    kUseMilo
+    kUseMilo,
+    kQueuedAbort
   } = require_symbols();
   var connectH1 = require_client_h1();
   var connectH2 = require_client_h2();
   var kClosedResolve = /* @__PURE__ */ Symbol("kClosedResolve");
+  var kCancelConnect = /* @__PURE__ */ Symbol("kCancelConnect");
   var getDefaultNodeMaxHeaderSize = http && http.maxHeaderSize && Number.isInteger(http.maxHeaderSize) && http.maxHeaderSize > 0 ? () => http.maxHeaderSize : () => {
     throw new InvalidArgumentError("http module not available or http.maxHeaderSize invalid");
   };
@@ -11511,6 +11689,7 @@ var require_client = __commonJS(function(exports, module) {
       this[kClosedResolve] = null;
       this[kMaxResponseSize] = maxResponseSize > -1 ? maxResponseSize : -1;
       this[kHTTPContext] = null;
+      this[kCancelConnect] = null;
       this[kHTTP2Options] = {
         pingInterval: h2Options?.pingInterval ?? pingInterval ?? 60000,
         connectionWindowSize: h2Options?.connectionWindowSize ?? connectionWindowSize ?? 524288,
@@ -11554,6 +11733,7 @@ var require_client = __commonJS(function(exports, module) {
     }
     [kConnect](cb) {
       connect(this);
+      this[kCancelConnect] = null;
       this.once("connect", cb);
     }
     [kDispatch](opts, handler) {
@@ -11564,6 +11744,12 @@ var require_client = __commonJS(function(exports, module) {
         queueMicrotask(() => resume(this));
       } else {
         this[kResume](true);
+      }
+      if (request.abort === null && !request.aborted) {
+        const onQueued = opts[kQueuedAbort];
+        if (onQueued !== undefined) {
+          onQueued((reason) => abortPendingRequest(this, request, reason));
+        }
       }
       if (this[kResuming] && this[kNeedDrain] !== 2 && this[kBusy]) {
         this[kNeedDrain] = 2;
@@ -11605,6 +11791,39 @@ var require_client = __commonJS(function(exports, module) {
       });
     }
   }
+  function failQueuedRequest(client, request, reason) {
+    try {
+      request.onQueuedAbort(reason);
+      assert(request.aborted);
+    } catch (err) {
+      client.emit("error", err);
+    }
+  }
+  function abortPendingRequest(client, request, reason) {
+    if (request.aborted || request.abort !== null) {
+      return;
+    }
+    const queue = client[kQueue];
+    const idx = queue.indexOf(request, client[kPendingIdx]);
+    if (idx === -1) {
+      return;
+    }
+    if (idx === client[kPendingIdx] && client[kResuming] === 2) {
+      return;
+    }
+    queue.splice(idx, 1);
+    failQueuedRequest(client, request, reason);
+    client[kResume](true);
+    if (client[kCancelConnect] !== null && client[kSize] === 0) {
+      queueMicrotask(() => cancelUnusedConnect(client));
+    }
+  }
+  function cancelUnusedConnect(client) {
+    const cancel = client[kCancelConnect];
+    if (cancel !== null && client[kSize] === 0) {
+      cancel(new InformationalError("no request waits for this connection"));
+    }
+  }
   function onError(client, err) {
     if (client[kRunning] === 0 && err.code !== "UND_ERR_INFO" && err.code !== "UND_ERR_SOCKET") {
       assert(client[kPendingIdx] === client[kRunningIdx]);
@@ -11630,6 +11849,28 @@ var require_client = __commonJS(function(exports, module) {
       hostname = ip;
     }
     client[kConnecting] = true;
+    const servername = client[kServerName];
+    let calledBack = false;
+    let cancelled = false;
+    const abandon = (socket, err) => {
+      client[kConnecting] = false;
+      if (channels.connectError.hasSubscribers) {
+        channels.connectError.publish({
+          connectParams: {
+            host,
+            hostname,
+            protocol,
+            port,
+            version: client[kHTTPContext]?.version,
+            servername,
+            localAddress: client[kLocalAddress]
+          },
+          connector: client[kConnector],
+          error: err
+        });
+      }
+      util.destroy(socket.on("error", noop), err);
+    };
     if (channels.beforeConnect.hasSubscribers) {
       channels.beforeConnect.publish({
         connectParams: {
@@ -11638,23 +11879,31 @@ var require_client = __commonJS(function(exports, module) {
           protocol,
           port,
           version: client[kHTTPContext]?.version,
-          servername: client[kServerName],
+          servername,
           localAddress: client[kLocalAddress]
         },
         connector: client[kConnector]
       });
     }
     try {
-      client[kConnector]({
+      const connecting = client[kConnector]({
         host,
         hostname,
         protocol,
         port,
-        servername: client[kServerName],
+        servername,
         localAddress: client[kLocalAddress]
       }, (err, socket) => {
+        calledBack = true;
+        if (cancelled) {
+          if (socket) {
+            util.destroy(socket.on("error", noop));
+          }
+          return;
+        }
+        client[kCancelConnect] = null;
         if (err) {
-          handleConnectError(client, err, { host, hostname, protocol, port });
+          handleConnectError(client, err, { host, hostname, protocol, port, servername });
           client[kResume]();
           return;
         }
@@ -11664,11 +11913,16 @@ var require_client = __commonJS(function(exports, module) {
           return;
         }
         assert(socket);
+        if (client[kServerName] !== servername) {
+          abandon(socket, new InformationalError("servername changed"));
+          client[kResume]();
+          return;
+        }
         try {
           client[kHTTPContext] = socket.alpnProtocol === "h2" ? connectH2(client, socket) : connectH1(client, socket);
         } catch (err) {
           socket.destroy().on("error", noop);
-          handleConnectError(client, err, { host, hostname, protocol, port });
+          handleConnectError(client, err, { host, hostname, protocol, port, servername });
           client[kResume]();
           return;
         }
@@ -11685,7 +11939,7 @@ var require_client = __commonJS(function(exports, module) {
               protocol,
               port,
               version: client[kHTTPContext]?.version,
-              servername: client[kServerName],
+              servername,
               localAddress: client[kLocalAddress]
             },
             connector: client[kConnector],
@@ -11695,12 +11949,19 @@ var require_client = __commonJS(function(exports, module) {
         client.emit("connect", client[kUrl], [client]);
         client[kResume]();
       });
+      if (!calledBack && util.isStream(connecting)) {
+        client[kCancelConnect] = (err) => {
+          cancelled = true;
+          client[kCancelConnect] = null;
+          abandon(connecting, err);
+        };
+      }
     } catch (err) {
-      handleConnectError(client, err, { host, hostname, protocol, port });
+      handleConnectError(client, err, { host, hostname, protocol, port, servername });
       client[kResume]();
     }
   }
-  function handleConnectError(client, err, { host, hostname, protocol, port }) {
+  function handleConnectError(client, err, { host, hostname, protocol, port, servername }) {
     if (client.destroyed) {
       return;
     }
@@ -11713,7 +11974,7 @@ var require_client = __commonJS(function(exports, module) {
           protocol,
           port,
           version: client[kHTTPContext]?.version,
-          servername: client[kServerName],
+          servername,
           localAddress: client[kLocalAddress]
         },
         connector: client[kConnector],
@@ -11726,7 +11987,7 @@ var require_client = __commonJS(function(exports, module) {
       for (let i = 0;i < running.length; i++) {
         util.errorRequest(client, running[i], err);
       }
-      while (client[kPending] > 0 && client[kQueue][client[kPendingIdx]].servername === client[kServerName]) {
+      while (client[kPending] > 0 && client[kQueue][client[kPendingIdx]].servername === servername) {
         const request = client[kQueue].splice(client[kPendingIdx], 1)[0];
         util.errorRequest(client, request, err);
       }
@@ -11800,6 +12061,7 @@ var require_client = __commonJS(function(exports, module) {
           client[kHTTPContext] = null;
           resume(client);
         });
+        client[kCancelConnect]?.(new InformationalError("servername changed"));
       }
       if (client[kConnecting]) {
         return;
@@ -11882,10 +12144,12 @@ var require_fixed_queue = __commonJS(function(exports, module) {
 
 // node_modules/undici/lib/dispatcher/pool-base.js
 var require_pool_base = __commonJS(function(exports, module) {
+  var { AsyncResource } = __require("node:async_hooks");
   var { PoolStats } = require_stats();
   var DispatcherBase = require_dispatcher_base();
   var FixedQueue = require_fixed_queue();
-  var { kConnected, kSize, kRunning, kPending, kQueued, kBusy, kFree, kUrl, kClose, kDestroy, kDispatch } = require_symbols();
+  var { kConnected, kHasConnectedClient, kSize, kRunning, kPending, kQueued, kBusy, kFree, kUrl, kClose, kDestroy, kDispatch, kQueuedAbort } = require_symbols();
+  var { createAbortedController } = require_request();
   var kClients = /* @__PURE__ */ Symbol("clients");
   var kNeedDrain = /* @__PURE__ */ Symbol("needDrain");
   var kQueue = /* @__PURE__ */ Symbol("queue");
@@ -11903,6 +12167,20 @@ var require_pool_base = __commonJS(function(exports, module) {
   var kRemoveClient = /* @__PURE__ */ Symbol("remove client");
   var kRetireClient = /* @__PURE__ */ Symbol("retire client");
   var kRetiring = /* @__PURE__ */ Symbol("retiring clients");
+  var kShiftQueue = /* @__PURE__ */ Symbol("shift queue");
+  var kAbortQueued = /* @__PURE__ */ Symbol("abort queued");
+
+  class QueuedRequest extends AsyncResource {
+    constructor(opts, handler) {
+      super("UNDICI_POOL_QUEUED_REQUEST");
+      this.opts = opts;
+      this.handler = handler;
+      this.queued = true;
+    }
+    dispatch(dispatcher) {
+      return this.runInAsyncScope(dispatcher.dispatch, dispatcher, this.opts, this.handler);
+    }
+  }
   function closeClients(pool) {
     const closeAll = [];
     for (let i = 0;i < pool[kClients].length; i++) {
@@ -11927,21 +12205,19 @@ var require_pool_base = __commonJS(function(exports, module) {
       if (client.closed || client.destroyed) {
         return;
       }
-      const queue = this[kQueue];
       let needDrain = false;
       this[kOnClientDrain](client);
       while (!needDrain) {
-        const item = queue.shift();
+        const item = this[kShiftQueue]();
         if (!item) {
           break;
         }
-        this[kQueued]--;
-        needDrain = !client.dispatch(item.opts, item.handler);
+        needDrain = !item.dispatch(client);
       }
       client[kNeedDrain] = needDrain;
       if (needDrain) {
         this[kOnClientBusy](client);
-        if (!queue.isEmpty()) {
+        if (this[kQueued] > 0) {
           return this[kDrainQueue](origin, targets);
         }
       }
@@ -11949,27 +12225,33 @@ var require_pool_base = __commonJS(function(exports, module) {
         this[kNeedDrain] = false;
         this.emit("drain", origin, [this, ...targets]);
       }
-      if (this[kClosedResolve] && queue.isEmpty()) {
+      if (this[kClosedResolve] && this[kQueued] === 0) {
         return closeClients(this).then(this[kClosedResolve]);
       }
     }
     [kOnClientBusy]() {}
     [kOnClientDrain]() {}
     [kDrainQueue](origin, targets) {
-      const queue = this[kQueue];
       let hasDispatcher = true;
-      while (!queue.isEmpty()) {
-        const dispatcher = this[kGetDispatcher]();
+      while (this[kQueued] > 0) {
+        let dispatcher;
+        try {
+          dispatcher = this[kGetDispatcher]();
+        } catch (err) {
+          const item = this[kShiftQueue]();
+          item.runInAsyncScope(item.handler.onResponseError, item.handler, null, err);
+          hasDispatcher = !this.destroyed && this[kHasDispatcher](false);
+          continue;
+        }
         if (!dispatcher) {
           hasDispatcher = false;
           break;
         }
-        const item = queue.shift();
-        this[kQueued]--;
-        if (!dispatcher.dispatch(item.opts, item.handler)) {
+        const item = this[kShiftQueue]();
+        if (!item.dispatch(dispatcher)) {
           dispatcher[kNeedDrain] = true;
           this[kOnClientBusy](dispatcher);
-          hasDispatcher = this[kHasDispatcher]();
+          hasDispatcher = this[kHasDispatcher](false);
           if (!hasDispatcher) {
             break;
           }
@@ -11979,8 +12261,34 @@ var require_pool_base = __commonJS(function(exports, module) {
         this[kNeedDrain] = false;
         this.emit("drain", origin, [this, ...targets]);
       }
-      if (this[kClosedResolve] && queue.isEmpty()) {
+      if (this[kClosedResolve] && this[kQueued] === 0) {
         return closeClients(this).then(this[kClosedResolve]);
+      }
+    }
+    [kShiftQueue]() {
+      const queue = this[kQueue];
+      let item = queue.shift();
+      while (item !== null && item.queued === false) {
+        item = queue.shift();
+      }
+      if (item !== null) {
+        this[kQueued]--;
+        item.queued = false;
+      }
+      return item;
+    }
+    [kAbortQueued](item, reason) {
+      if (!item.queued) {
+        return;
+      }
+      const { handler } = item;
+      item.queued = false;
+      item.opts = null;
+      item.handler = null;
+      this[kQueued]--;
+      item.runInAsyncScope(handler.onResponseError, handler, createAbortedController(reason), reason);
+      if (this[kClosedResolve] && this[kQueued] === 0) {
+        closeClients(this).then(this[kClosedResolve]);
       }
     }
     [kOnConnect] = (origin, targets) => {
@@ -11994,6 +12302,14 @@ var require_pool_base = __commonJS(function(exports, module) {
     };
     get [kBusy]() {
       return this[kNeedDrain];
+    }
+    get [kHasConnectedClient]() {
+      for (let i = 0;i < this[kClients].length; i++) {
+        if (this[kClients][i][kConnected]) {
+          return true;
+        }
+      }
+      return false;
     }
     get [kConnected]() {
       let ret = 0;
@@ -12034,7 +12350,7 @@ var require_pool_base = __commonJS(function(exports, module) {
       return new PoolStats(this);
     }
     [kClose]() {
-      if (this[kQueue].isEmpty()) {
+      if (this[kQueued] === 0) {
         return closeClients(this);
       } else {
         return new Promise((resolve) => {
@@ -12044,7 +12360,7 @@ var require_pool_base = __commonJS(function(exports, module) {
     }
     [kDestroy](err) {
       while (true) {
-        const item = this[kQueue].shift();
+        const item = this[kShiftQueue]();
         if (!item) {
           break;
         }
@@ -12062,9 +12378,14 @@ var require_pool_base = __commonJS(function(exports, module) {
     [kDispatch](opts, handler) {
       const dispatcher = this[kGetDispatcher]();
       if (!dispatcher) {
+        const item = new QueuedRequest(opts, handler);
         this[kNeedDrain] = true;
-        this[kQueue].push({ opts, handler });
+        this[kQueue].push(item);
         this[kQueued]++;
+        const onQueued = opts[kQueuedAbort];
+        if (onQueued !== undefined) {
+          onQueued((reason) => this[kAbortQueued](item, reason));
+        }
       } else if (!dispatcher.dispatch(opts, handler)) {
         dispatcher[kNeedDrain] = true;
         this[kOnClientBusy](dispatcher);
@@ -12155,7 +12476,7 @@ var require_pool = __commonJS(function(exports, module) {
     InvalidArgumentError
   } = require_errors();
   var util = require_util();
-  var { kConnecting, kHTTPContext, kUrl, kQueued } = require_symbols();
+  var { kConnecting, kHTTPContext, kHTTP2Session, kRemoteSettings, kUrl, kQueued } = require_symbols();
   var buildConnector = require_connect();
   var kOptions = /* @__PURE__ */ Symbol("options");
   var kConnections = /* @__PURE__ */ Symbol("connections");
@@ -12232,9 +12553,19 @@ var require_pool = __commonJS(function(exports, module) {
           this[kProtocol] = client[kHTTPContext]?.version;
         }
         if (client === this[kProtocolProbe]) {
-          if (this[kProtocol] !== "h2") {
-            this[kProtocolProbe] = null;
-            this[kDrainQueue](origin, targets.slice(1));
+          const releaseProbe = () => {
+            if (client === this[kProtocolProbe]) {
+              this[kProtocolProbe] = null;
+              if (!this.destroyed && (this[kQueued] > 0 || !this.closed && this[kHasDispatcher](false))) {
+                this[kDrainQueue](origin, targets.slice(1));
+              }
+            }
+          };
+          const session = client[kHTTP2Session];
+          if (this[kProtocol] !== "h2" || session[kRemoteSettings]) {
+            releaseProbe();
+          } else {
+            session.once("remoteSettings", releaseProbe);
           }
         }
       });
@@ -12288,7 +12619,7 @@ var require_pool = __commonJS(function(exports, module) {
         return createClient(this);
       }
     }
-    [kHasDispatcher]() {
+    [kHasDispatcher](create = true) {
       const clientTtlOption = this[kOptions].clientTtl;
       for (let i = 0;i < this[kClients].length; i++) {
         const client = this[kClients][i];
@@ -12303,7 +12634,8 @@ var require_pool = __commonJS(function(exports, module) {
         return false;
       }
       if (!this[kConnections] || this[kClients].length < this[kConnections]) {
-        createClient(this);
+        if (create)
+          createClient(this);
         return true;
       }
       return false;
@@ -12603,7 +12935,7 @@ var require_round_robin_pool = __commonJS(function(exports, module) {
 // node_modules/undici/lib/dispatcher/agent.js
 var require_agent = __commonJS(function(exports, module) {
   var { InvalidArgumentError, MaxOriginsReachedError } = require_errors();
-  var { kBusy, kClients, kConnected, kRunning, kPending, kClose, kDestroy, kDispatch, kUrl } = require_symbols();
+  var { kBusy, kClients, kHasConnectedClient, kRunning, kPending, kClose, kDestroy, kDispatch, kUrl } = require_symbols();
   var DispatcherBase = require_dispatcher_base();
   var Pool = require_pool();
   var Client = require_client();
@@ -12676,11 +13008,19 @@ var require_agent = __commonJS(function(exports, module) {
       let dispatcher = this[kClients].get(key);
       if (!dispatcher) {
         dispatcher = this[kFactory](opts.origin, allowH2 === false ? { ...this[kOptions], allowH2: false } : this[kOptions]);
-        const closeClientIfUnused = () => {
+        const closeClientIfUnused = (deferred = false) => {
           if (this[kClients].get(key) !== dispatcher) {
             return;
           }
-          if (dispatcher[kConnected] > 0 || dispatcher[kBusy] || dispatcher[kPending] > 0) {
+          if (dispatcher[kHasConnectedClient] || dispatcher[kBusy]) {
+            return;
+          }
+          if (dispatcher[kPending] > 0) {
+            if (!deferred) {
+              queueMicrotask(() => {
+                closeClientIfUnused(true);
+              });
+            }
             return;
           }
           this[kClients].delete(key);
@@ -12837,18 +13177,28 @@ var require_socks5_utils = __commonJS(function(exports, module) {
   var { Buffer: Buffer2 } = __require("node:buffer");
   var net = __require("node:net");
   var { InvalidArgumentError } = require_errors();
+  function stripIPv6Brackets(address) {
+    if (address.length >= 2 && address.charCodeAt(0) === 91 && address.charCodeAt(address.length - 1) === 93) {
+      const unbracketed = address.slice(1, -1);
+      if (net.isIPv6(unbracketed)) {
+        return unbracketed;
+      }
+    }
+    return address;
+  }
   function parseAddress(address) {
-    if (net.isIPv4(address)) {
-      const parts = address.split(".").map(Number);
+    const normalizedAddress = stripIPv6Brackets(address);
+    if (net.isIPv4(normalizedAddress)) {
+      const parts = normalizedAddress.split(".").map(Number);
       return {
         type: 1,
         buffer: Buffer2.from(parts)
       };
     }
-    if (net.isIPv6(address)) {
+    if (net.isIPv6(normalizedAddress)) {
       return {
         type: 4,
-        buffer: parseIPv6(address)
+        buffer: parseIPv6(normalizedAddress)
       };
     }
     const domainBuffer = Buffer2.from(address, "utf8");
@@ -12862,15 +13212,15 @@ var require_socks5_utils = __commonJS(function(exports, module) {
   }
   function parseIPv6(address) {
     const buffer = Buffer2.alloc(16);
-    let normalizedAddress = address;
-    if (address.includes(".")) {
-      const lastColonIndex = address.lastIndexOf(":");
-      const ipv4Part = address.slice(lastColonIndex + 1);
+    let normalizedAddress = stripIPv6Brackets(address);
+    if (normalizedAddress.includes(".")) {
+      const lastColonIndex = normalizedAddress.lastIndexOf(":");
+      const ipv4Part = normalizedAddress.slice(lastColonIndex + 1);
       if (net.isIPv4(ipv4Part)) {
         const octets = ipv4Part.split(".").map(Number);
         const high = (octets[0] << 8 | octets[1]).toString(16);
         const low = (octets[2] << 8 | octets[3]).toString(16);
-        normalizedAddress = `${address.slice(0, lastColonIndex)}:${high}:${low}`;
+        normalizedAddress = `${normalizedAddress.slice(0, lastColonIndex)}:${high}:${low}`;
       }
     }
     const doubleColonIndex = normalizedAddress.indexOf("::");
@@ -12979,6 +13329,7 @@ var require_socks5_utils = __commonJS(function(exports, module) {
     return error;
   }
   module.exports = {
+    stripIPv6Brackets,
     parseAddress,
     parseIPv6,
     buildAddressBuffer,
@@ -13287,10 +13638,11 @@ var require_socks5_proxy_agent = __commonJS(function(exports, module) {
   var DispatcherBase = require_dispatcher_base();
   var { ConnectTimeoutError, InvalidArgumentError } = require_errors();
   var { Socks5Client, STATES } = require_socks5_client();
-  var { kBusy, kConnected, kDispatch, kClose, kDestroy } = require_symbols();
+  var { stripIPv6Brackets } = require_socks5_utils();
+  var { kBusy, kHasConnectedClient, kDispatch, kClose, kDestroy } = require_symbols();
   var Pool = require_pool();
   var buildConnector = require_connect();
-  var { setupConnectTimeout } = require_util();
+  var { setupConnectTimeout, getServerName } = require_util();
   var { debuglog } = __require("node:util");
   var debug = debuglog("undici:socks5-proxy");
   var DEFAULT_SOCKS5_CONNECT_TIMEOUT = 5000;
@@ -13348,12 +13700,12 @@ var require_socks5_proxy_agent = __commonJS(function(exports, module) {
       this[kConnector] = options.connect || buildConnector({
         ...options.proxyTls,
         timeout: proxyTlsTimeout,
-        servername: options.proxyTls?.servername || url.hostname
+        servername: options.proxyTls?.servername || getServerName(url.hostname) || undefined
       });
       this[kPools] = new Map;
     }
     async createSocks5Connection(targetHost, targetPort) {
-      const proxyHost = this[kProxyUrl].hostname;
+      const proxyHost = stripIPv6Brackets(this[kProxyUrl].hostname);
       const proxyPort = parseInt(this[kProxyUrl].port) || 1080;
       debug("creating SOCKS5 connection to", proxyHost, proxyPort);
       const socketReady = Promise.withResolvers();
@@ -13442,7 +13794,7 @@ var require_socks5_proxy_agent = __commonJS(function(exports, module) {
             connect: async (connectOpts, callback) => {
               try {
                 const url = new URL2(origin);
-                const targetHost = url.hostname;
+                const targetHost = stripIPv6Brackets(url.hostname);
                 const targetPort = parseInt(url.port) || (url.protocol === "https:" ? 443 : 80);
                 debug("establishing SOCKS5 connection to", targetHost, targetPort);
                 const socket = await this.createSocks5Connection(targetHost, targetPort);
@@ -13489,7 +13841,7 @@ var require_socks5_proxy_agent = __commonJS(function(exports, module) {
           });
           this[kPools].set(originKey, pool);
           const closePoolIfUnused = () => {
-            if (this[kPools].get(originKey) !== pool || pool[kConnected] > 0 || pool[kBusy]) {
+            if (this[kPools].get(originKey) !== pool || pool[kHasConnectedClient] || pool[kBusy]) {
               return;
             }
             this[kPools].delete(originKey);
@@ -13639,7 +13991,7 @@ var require_proxy_agent = __commonJS(function(exports, module) {
       this[kProxy] = { uri: href, protocol };
       this[kRequestTls] = opts.requestTls;
       this[kProxyTls] = opts.proxyTls;
-      this[kProxyHeaders] = opts.headers || {};
+      this[kProxyHeaders] = { ...opts.headers };
       this[kTunnelProxy] = proxyTunnel;
       if (opts.auth && opts.token) {
         throw new InvalidArgumentError("opts.auth cannot be used in combination with opts.token");
@@ -13664,8 +14016,8 @@ var require_proxy_agent = __commonJS(function(exports, module) {
             headers: this[kProxyHeaders],
             connect,
             factory: agentFactory,
-            username: opts.username || username,
-            password: opts.password || password,
+            username: opts.username,
+            password: opts.password,
             connectTimeout,
             proxyTls: opts.proxyTls,
             requestTls: opts.requestTls
@@ -13867,16 +14219,20 @@ var require_env_http_proxy_agent = __commonJS(function(exports, module) {
       super(opts);
       this.#opts = opts;
       const { httpProxy, httpsProxy, noProxy, ...agentOpts } = opts;
-      this[kNoProxyAgent] = new Agent(agentOpts);
+      const { connect, tls, requestTls } = agentOpts;
+      const connectOpts = typeof connect === "function" ? undefined : connect;
+      const tlsOpts = typeof tls === "object" ? tls : undefined;
+      this[kNoProxyAgent] = new Agent(requestTls && typeof connect !== "function" ? { ...agentOpts, connect: { ...requestTls, ...connect } } : agentOpts);
+      const proxyOpts = connectOpts || tlsOpts ? { ...agentOpts, requestTls: { ...tlsOpts, ...requestTls, ...connectOpts } } : agentOpts;
       const HTTP_PROXY = httpProxy ?? process.env.http_proxy ?? process.env.HTTP_PROXY;
       if (HTTP_PROXY) {
-        this[kHttpProxyAgent] = new ProxyAgent({ ...agentOpts, uri: HTTP_PROXY });
+        this[kHttpProxyAgent] = new ProxyAgent({ ...proxyOpts, uri: HTTP_PROXY });
       } else {
         this[kHttpProxyAgent] = this[kNoProxyAgent];
       }
       const HTTPS_PROXY = httpsProxy ?? process.env.https_proxy ?? process.env.HTTPS_PROXY;
       if (HTTPS_PROXY) {
-        this[kHttpsProxyAgent] = new ProxyAgent({ ...agentOpts, uri: HTTPS_PROXY });
+        this[kHttpsProxyAgent] = new ProxyAgent({ ...proxyOpts, uri: HTTPS_PROXY });
       } else {
         this[kHttpsProxyAgent] = this[kHttpProxyAgent];
       }
@@ -13990,7 +14346,7 @@ var require_env_http_proxy_agent = __commonJS(function(exports, module) {
 // node_modules/undici/lib/handler/retry-handler.js
 var require_retry_handler = __commonJS(function(exports, module) {
   var assert = __require("node:assert");
-  var { kRetryHandlerDefaultRetry } = require_symbols();
+  var { kRetryHandlerDefaultRetry, kQueuedAbort } = require_symbols();
   var { RequestRetryError, RequestAbortedError } = require_errors();
   var {
     hasSafeIterator,
@@ -14076,6 +14432,8 @@ var require_retry_handler = __commonJS(function(exports, module) {
   }
 
   class RetryHandler {
+    #queuedCancel = null;
+    #tracksQueuedRetry = false;
     constructor(opts, { dispatch, handler }) {
       const { retryOptions, ...dispatchOpts } = opts;
       const {
@@ -14088,7 +14446,8 @@ var require_retry_handler = __commonJS(function(exports, module) {
         errorCodes,
         retryAfter,
         statusCodes,
-        throwOnError
+        throwOnError,
+        resume
       } = retryOptions ?? {};
       this.error = null;
       this.dispatch = dispatch;
@@ -14096,6 +14455,7 @@ var require_retry_handler = __commonJS(function(exports, module) {
       this.opts = { ...dispatchOpts, body: wrapRequestBody(opts.body) };
       this.retryOpts = {
         throwOnError: throwOnError ?? true,
+        resume: resume ?? true,
         retry: retryFn ?? RetryHandler[kRetryHandlerDefaultRetry],
         retryAfter: retryAfter ?? true,
         maxTimeout: maxTimeout ?? 30 * 1000,
@@ -14224,6 +14584,10 @@ var require_retry_handler = __commonJS(function(exports, module) {
       this.handler.onRequestUpgrade?.(this.controllerProxy, statusCode, headers, socket);
     }
     static [kRetryHandlerDefaultRetry](err, { state, opts }, cb) {
+      if (typeof err !== "object" || err === null) {
+        cb(err || new RequestAbortedError);
+        return;
+      }
       const { statusCode, code, headers } = err;
       const { method, retryOptions } = opts;
       const {
@@ -14386,6 +14750,14 @@ var require_retry_handler = __commonJS(function(exports, module) {
           headers: buildResumeHeaders(this.opts.headers, `bytes=${this.start}-${this.end ?? ""}`, this.etag)
         };
       }
+      if (!this.#tracksQueuedRetry) {
+        this.#tracksQueuedRetry = true;
+        const onQueued = this.opts[kQueuedAbort];
+        this.opts[kQueuedAbort] = (cancel) => {
+          this.#queuedCancel = cancel;
+          onQueued?.(cancel);
+        };
+      }
       try {
         this.retryCountCheckpoint = this.retryCount;
         this.dispatch(this.opts, this);
@@ -14397,7 +14769,7 @@ var require_retry_handler = __commonJS(function(exports, module) {
       if (this.aborted) {
         return;
       }
-      if (controller?.aborted || isDisturbed(this.opts.body) || this.headersSent && !this.resume) {
+      if (controller?.aborted || isDisturbed(this.opts.body) || this.headersSent && (!this.resume || !this.retryOpts.resume)) {
         this.handler.onResponseError?.(this.controllerProxy, err);
         return;
       }
@@ -14425,6 +14797,11 @@ var require_retry_handler = __commonJS(function(exports, module) {
       }, shouldRetry.bind(this)) ?? null;
     }
     #onAbort(reason) {
+      const cancel = this.#queuedCancel;
+      if (cancel !== null) {
+        this.#queuedCancel = null;
+        cancel(reason ?? new RequestAbortedError);
+      }
       if (!this.retryPending) {
         return;
       }
@@ -14445,7 +14822,7 @@ var require_retry_handler = __commonJS(function(exports, module) {
   function buildResumeHeaders(headers, range, etag) {
     if (Array.isArray(headers) || headers && typeof headers === "object" && hasSafeIterator(headers)) {
       const ret = [];
-      if (Array.isArray(headers)) {
+      if (Array.isArray(headers) && (headers.length === 0 || !Array.isArray(headers[0]))) {
         for (let i = 0;i < headers.length; i += 2) {
           if (!isReplacedHeader(headers[i], etag)) {
             ret.push(headers[i], headers[i + 1]);
@@ -14503,7 +14880,8 @@ var require_retry_agent = __commonJS(function(exports, module) {
         dispatch: this.#agent.dispatch.bind(this.#agent),
         handler
       });
-      return this.#agent.dispatch(opts, retry);
+      const { body } = retry.opts;
+      return this.#agent.dispatch(body === opts.body ? opts : { ...opts, body }, retry);
     }
     get webSocketOptions() {
       return this.#agent.webSocketOptions;
@@ -14599,11 +14977,15 @@ var require_readable = __commonJS(function(exports, module) {
       this[kReading] = false;
     }
     _destroy(err, callback) {
-      if (!err && !this._readableState.endEmitted) {
+      const synthesized = !err && !this._readableState.endEmitted;
+      if (synthesized) {
         err = new RequestAbortedError;
       }
       if (err) {
-        this[kAbort]();
+        this[kAbort](err);
+      }
+      if (synthesized && this.listenerCount("error") === 0) {
+        this.once("error", noop);
       }
       if (!this[kUsed]) {
         setImmediate(callback, err);
@@ -14634,7 +15016,7 @@ var require_readable = __commonJS(function(exports, module) {
     push(chunk) {
       if (chunk) {
         this[kBytesRead] += chunk.length;
-        if (this[kConsume]) {
+        if (this[kConsume]?.started) {
           consumePush(this[kConsume], chunk);
           return this[kReading] ? super.push(chunk) : true;
         }
@@ -14725,7 +15107,6 @@ var require_readable = __commonJS(function(exports, module) {
     return util.isDisturbed(bodyReadable) || isLocked(bodyReadable);
   }
   function consume(stream, type) {
-    assert(!stream[kConsume]);
     return new Promise((resolve, reject) => {
       if (isUnusable(stream)) {
         const rState = stream._readableState;
@@ -14737,15 +15118,17 @@ var require_readable = __commonJS(function(exports, module) {
           reject(rState.errored ?? new TypeError("unusable"));
         }
       } else {
+        stream[kConsume] = {
+          type,
+          stream,
+          resolve,
+          reject,
+          length: 0,
+          body: [],
+          started: false
+        };
         queueMicrotask(() => {
-          stream[kConsume] = {
-            type,
-            stream,
-            resolve,
-            reject,
-            length: 0,
-            body: []
-          };
+          stream[kConsume].started = true;
           stream.on("error", function(err) {
             consumeFinish(this[kConsume], err);
           }).on("close", function() {
@@ -14868,6 +15251,86 @@ var require_readable = __commonJS(function(exports, module) {
   };
 });
 
+// node_modules/undici/lib/api/abort-signal.js
+var require_abort_signal = __commonJS(function(exports, module) {
+  var { addAbortListener } = require_util();
+  var { RequestAbortedError } = require_errors();
+  var { kQueuedAbort } = require_symbols();
+  var kListener = /* @__PURE__ */ Symbol("kListener");
+  var kSignal = /* @__PURE__ */ Symbol("kSignal");
+  function abort(self) {
+    self.reason = self[kSignal]?.reason ?? new RequestAbortedError;
+    if (self.abort) {
+      self.abort(self.reason);
+    }
+    removeSignal(self);
+  }
+  function addSignal(self, signal) {
+    self.reason = null;
+    self[kSignal] = null;
+    self[kListener] = null;
+    if (!signal) {
+      return;
+    }
+    if (signal.aborted) {
+      self.reason = signal.reason ?? new RequestAbortedError;
+      return;
+    }
+    self[kSignal] = signal;
+    self[kListener] = () => {
+      abort(self);
+    };
+    addAbortListener(self[kSignal], self[kListener]);
+  }
+  function removeSignal(self) {
+    if (!self[kSignal]) {
+      return;
+    }
+    if ("removeEventListener" in self[kSignal]) {
+      self[kSignal].removeEventListener("abort", self[kListener]);
+    } else {
+      self[kSignal].removeListener("abort", self[kListener]);
+    }
+    self[kSignal] = null;
+    self[kListener] = null;
+  }
+  function queuedAbortHook(handler) {
+    let started = null;
+    let installed = null;
+    return (cancel) => {
+      if (handler.reason) {
+        cancel(handler.reason);
+        return;
+      }
+      if (handler.abort !== installed) {
+        started = handler.abort;
+      }
+      if (started === null) {
+        installed = cancel;
+      } else {
+        const abortStarted = started;
+        installed = (reason) => {
+          abortStarted(reason);
+          cancel(reason);
+        };
+      }
+      handler.abort = installed;
+    };
+  }
+  function dispatchWithSignal(dispatcher, opts, handler) {
+    if (handler.reason) {
+      handler.onResponseError(null, handler.reason);
+      return;
+    }
+    dispatcher.dispatch({ ...opts, [kQueuedAbort]: queuedAbortHook(handler) }, handler);
+  }
+  module.exports = {
+    addSignal,
+    removeSignal,
+    dispatchWithSignal
+  };
+});
+
 // node_modules/undici/lib/api/api-request.js
 var require_api_request = __commonJS(function(exports, module) {
   var assert = __require("node:assert");
@@ -14875,6 +15338,7 @@ var require_api_request = __commonJS(function(exports, module) {
   var { Readable } = require_readable();
   var { InvalidArgumentError, RequestAbortedError } = require_errors();
   var util = require_util();
+  var { dispatchWithSignal } = require_abort_signal();
   function noop() {}
 
   class RequestHandler extends AsyncResource {
@@ -14899,6 +15363,9 @@ var require_api_request = __commonJS(function(exports, module) {
         if (onInfo && typeof onInfo !== "function") {
           throw new InvalidArgumentError("invalid onInfo callback");
         }
+        if (signal?.aborted) {
+          throw signal.reason ?? new RequestAbortedError;
+        }
         super("UNDICI_REQUEST");
       } catch (err) {
         if (util.isStream(body)) {
@@ -14920,9 +15387,7 @@ var require_api_request = __commonJS(function(exports, module) {
       this.highWaterMark = highWaterMark;
       this.reason = null;
       this.removeAbortListener = null;
-      if (signal?.aborted) {
-        this.reason = signal.reason ?? new RequestAbortedError;
-      } else if (signal) {
+      if (signal) {
         this.removeAbortListener = util.addAbortListener(signal, () => {
           this.reason = signal.reason ?? new RequestAbortedError;
           if (this.res) {
@@ -14951,7 +15416,7 @@ var require_api_request = __commonJS(function(exports, module) {
       const responseHeaderData = responseHeaders === "raw" ? util.parseRawHeaders(rawHeaders) : headers;
       if (statusCode < 200) {
         if (this.onInfo) {
-          this.onInfo({ statusCode, headers: responseHeaderData });
+          this.runInAsyncScope(this.onInfo, null, { statusCode, headers: responseHeaderData });
         }
         return;
       }
@@ -14995,7 +15460,7 @@ var require_api_request = __commonJS(function(exports, module) {
       if (!this.res) {
         return;
       }
-      if (this.res.push(chunk) === false) {
+      if (this.runInAsyncScope(() => this.res.push(chunk)) === false) {
         controller.pause();
       }
     }
@@ -15027,7 +15492,9 @@ var require_api_request = __commonJS(function(exports, module) {
       if (res) {
         this.res = null;
         queueMicrotask(() => {
-          util.destroy(res.on("error", noop), err);
+          if (!util.isDestroyed(res)) {
+            util.destroy(res.on("error", noop), err);
+          }
         });
       }
       if (body) {
@@ -15053,7 +15520,11 @@ var require_api_request = __commonJS(function(exports, module) {
     }
     try {
       const handler = new RequestHandler(opts, callback);
-      this.dispatch(opts, handler);
+      if (opts.signal == null) {
+        this.dispatch(opts, handler);
+      } else {
+        dispatchWithSignal(this, opts, handler);
+      }
     } catch (err) {
       if (typeof callback !== "function") {
         throw err;
@@ -15066,62 +15537,13 @@ var require_api_request = __commonJS(function(exports, module) {
   module.exports.RequestHandler = RequestHandler;
 });
 
-// node_modules/undici/lib/api/abort-signal.js
-var require_abort_signal = __commonJS(function(exports, module) {
-  var { addAbortListener } = require_util();
-  var { RequestAbortedError } = require_errors();
-  var kListener = /* @__PURE__ */ Symbol("kListener");
-  var kSignal = /* @__PURE__ */ Symbol("kSignal");
-  function abort(self) {
-    if (self.abort) {
-      self.abort(self[kSignal]?.reason);
-    } else {
-      self.reason = self[kSignal]?.reason ?? new RequestAbortedError;
-    }
-    removeSignal(self);
-  }
-  function addSignal(self, signal) {
-    self.reason = null;
-    self[kSignal] = null;
-    self[kListener] = null;
-    if (!signal) {
-      return;
-    }
-    if (signal.aborted) {
-      abort(self);
-      return;
-    }
-    self[kSignal] = signal;
-    self[kListener] = () => {
-      abort(self);
-    };
-    addAbortListener(self[kSignal], self[kListener]);
-  }
-  function removeSignal(self) {
-    if (!self[kSignal]) {
-      return;
-    }
-    if ("removeEventListener" in self[kSignal]) {
-      self[kSignal].removeEventListener("abort", self[kListener]);
-    } else {
-      self[kSignal].removeListener("abort", self[kListener]);
-    }
-    self[kSignal] = null;
-    self[kListener] = null;
-  }
-  module.exports = {
-    addSignal,
-    removeSignal
-  };
-});
-
 // node_modules/undici/lib/api/api-stream.js
 var require_api_stream = __commonJS(function(exports, module) {
   var assert = __require("node:assert");
   var { AsyncResource } = __require("node:async_hooks");
   var { InvalidArgumentError, InvalidReturnValueError } = require_errors();
   var util = require_util();
-  var { addSignal, removeSignal } = require_abort_signal();
+  var { addSignal, removeSignal, dispatchWithSignal } = require_abort_signal();
   function noop() {}
   function getWritableError(stream) {
     return stream.errored ?? stream.writableErrored ?? stream._writableState?.errored;
@@ -15202,6 +15624,7 @@ var require_api_stream = __commonJS(function(exports, module) {
       this.trailers = null;
       this.body = body;
       this.onInfo = onInfo || null;
+      this.responseStarted = false;
       if (util.isStream(body)) {
         body.on("error", (err) => {
           this.onResponseError(this.controller, err);
@@ -15249,11 +15672,14 @@ var require_api_stream = __commonJS(function(exports, module) {
           util.destroy(res, fromErrorEvent ? undefined : err);
         }
         this.callback = null;
-        this.runInAsyncScope(callback, null, err || null, { opaque, trailers });
+        if (callback) {
+          this.runInAsyncScope(callback, null, err || null, { opaque, trailers });
+        }
         if (err) {
           abort(err);
         }
       });
+      this.responseStarted = true;
       res.on("drain", () => controller.resume());
       this.res = res;
       const needDrain = res.writableNeedDrain !== undefined ? res.writableNeedDrain : res._writableState?.needDrain;
@@ -15288,7 +15714,7 @@ var require_api_stream = __commonJS(function(exports, module) {
       if (res) {
         this.res = null;
         util.destroy(res, err);
-      } else if (callback) {
+      } else if (callback && !this.responseStarted) {
         this.callback = null;
         queueMicrotask(() => {
           this.runInAsyncScope(callback, null, err, { opaque });
@@ -15310,7 +15736,11 @@ var require_api_stream = __commonJS(function(exports, module) {
     }
     try {
       const handler = new StreamHandler(opts, factory, callback);
-      this.dispatch(opts, handler);
+      if (opts.signal == null) {
+        this.dispatch(opts, handler);
+      } else {
+        dispatchWithSignal(this, opts, handler);
+      }
     } catch (err) {
       if (typeof callback !== "function") {
         throw err;
@@ -15338,7 +15768,7 @@ var require_api_pipeline = __commonJS(function(exports, module) {
   } = require_errors();
   var util = require_util();
   var { kBodyUsed } = require_symbols();
-  var { addSignal, removeSignal } = require_abort_signal();
+  var { addSignal, removeSignal, dispatchWithSignal } = require_abort_signal();
   function noop() {}
   var kResume = /* @__PURE__ */ Symbol("resume");
 
@@ -15425,7 +15855,7 @@ var require_api_pipeline = __commonJS(function(exports, module) {
           if (!err && !ret._readableState.endEmitted) {
             err = new RequestAbortedError;
           }
-          if (abort && err) {
+          if (abort && (err || !res?.readableEnded)) {
             abort();
           }
           util.destroy(body, err);
@@ -15519,7 +15949,12 @@ var require_api_pipeline = __commonJS(function(exports, module) {
   function pipeline(opts, handler) {
     try {
       const pipelineHandler = new PipelineHandler(opts, handler);
-      this.dispatch({ ...opts, body: pipelineHandler.req }, pipelineHandler);
+      const pipelineOpts = { ...opts, body: pipelineHandler.req };
+      if (opts.signal == null) {
+        this.dispatch(pipelineOpts, pipelineHandler);
+      } else {
+        dispatchWithSignal(this, pipelineOpts, pipelineHandler);
+      }
       return pipelineHandler.ret;
     } catch (err) {
       return new PassThrough().destroy(err);
@@ -15535,7 +15970,7 @@ var require_api_upgrade = __commonJS(function(exports, module) {
   var assert = __require("node:assert");
   var util = require_util();
   var { kHTTP2Stream } = require_symbols();
-  var { addSignal, removeSignal } = require_abort_signal();
+  var { addSignal, removeSignal, dispatchWithSignal } = require_abort_signal();
 
   class UpgradeHandler extends AsyncResource {
     constructor(opts, callback) {
@@ -15614,7 +16049,11 @@ var require_api_upgrade = __commonJS(function(exports, module) {
         method: opts.method || "GET",
         upgrade: opts.protocol || "Websocket"
       };
-      this.dispatch(upgradeOpts, upgradeHandler);
+      if (opts.signal == null) {
+        this.dispatch(upgradeOpts, upgradeHandler);
+      } else {
+        dispatchWithSignal(this, upgradeOpts, upgradeHandler);
+      }
     } catch (err) {
       if (typeof callback !== "function") {
         throw err;
@@ -15632,7 +16071,7 @@ var require_api_connect = __commonJS(function(exports, module) {
   var { AsyncResource } = __require("node:async_hooks");
   var { InvalidArgumentError, SocketError } = require_errors();
   var util = require_util();
-  var { addSignal, removeSignal } = require_abort_signal();
+  var { addSignal, removeSignal, dispatchWithSignal } = require_abort_signal();
 
   class ConnectHandler extends AsyncResource {
     constructor(opts, callback) {
@@ -15704,7 +16143,11 @@ var require_api_connect = __commonJS(function(exports, module) {
     try {
       const connectHandler = new ConnectHandler(opts, callback);
       const connectOptions = { ...opts, method: "CONNECT" };
-      this.dispatch(connectOptions, connectHandler);
+      if (opts.signal == null) {
+        this.dispatch(connectOptions, connectHandler);
+      } else {
+        dispatchWithSignal(this, connectOptions, connectHandler);
+      }
     } catch (err) {
       if (typeof callback !== "function") {
         throw err;
@@ -15971,13 +16414,18 @@ var require_mock_utils = __commonJS(function(exports, module) {
     if (typeof path !== "string") {
       return path;
     }
+    const queryIndex = path.indexOf("?");
+    const search = queryIndex === -1 ? "" : path.slice(queryIndex);
+    if (queryIndex !== -1) {
+      path = path.slice(0, queryIndex);
+    }
     while (path.endsWith("/")) {
       path = path.slice(0, -1);
     }
     if (path.length === 0) {
       path = "/";
     }
-    return path;
+    return path + search;
   }
   function buildKey(opts) {
     const { path, method, body, headers, query } = opts;
@@ -16061,6 +16509,9 @@ var require_mock_utils = __commonJS(function(exports, module) {
       paused: false,
       rawHeaders: null,
       rawTrailers: null,
+      get aborted() {
+        return aborted;
+      },
       pause() {
         this.paused = true;
       },
@@ -17699,8 +18150,11 @@ var require_decorator_handler = __commonJS(function(exports, module) {
     onResponseStart(...args) {
       assert(!this.#onCompleteCalled);
       assert(!this.#onErrorCalled);
-      assert(!this.#onResponseStartCalled);
-      this.#onResponseStartCalled = true;
+      const statusCode = args[1];
+      if (statusCode >= 200) {
+        assert(!this.#onResponseStartCalled);
+        this.#onResponseStartCalled = true;
+      }
       return this.#handler.onResponseStart?.(...args);
     }
     onResponseData(...args) {
@@ -17742,7 +18196,11 @@ var require_redirect_handler = __commonJS(function(exports, module) {
         throw new InvalidArgumentError("maxRedirections must be a positive number");
       }
       const dispatch = dispatcher.dispatch.bind(dispatcher);
-      return (opts, originalHandler) => dispatch(opts, new RedirectHandler(dispatch, maxRedirections, opts, originalHandler));
+      return (opts, originalHandler) => {
+        const handler = new RedirectHandler(dispatch, maxRedirections, opts, originalHandler);
+        const { body } = handler.opts;
+        return dispatch(body === opts.body ? opts : { ...opts, body }, handler);
+      };
     }
     constructor(dispatch, maxRedirections, opts, handler) {
       if (maxRedirections != null && (!Number.isInteger(maxRedirections) || maxRedirections < 0)) {
@@ -17807,16 +18265,20 @@ var require_redirect_handler = __commonJS(function(exports, module) {
         this.location = null;
       }
       const requestOrigin = this.opts[kRequestOrigin] === undefined ? this.opts.origin : this.opts[kRequestOrigin];
-      if (requestOrigin) {
-        this.history.push(new URL(this.opts.path, requestOrigin));
+      const requestUrl = requestOrigin ? buildRequestUrl(requestOrigin, this.opts.path) : undefined;
+      if (requestUrl) {
+        this.history.push(requestUrl);
       }
       if (!this.location) {
         this.handler.onResponseStart?.(controller, statusCode, headers, statusMessage);
         return;
       }
-      this.history[kRedirectCacheControl].push(headers["cache-control"]);
-      const baseUrl = requestOrigin ? new URL(this.opts.path, requestOrigin) : undefined;
-      const { origin, pathname, search } = util.parseURL(new URL(this.location, baseUrl));
+      this.history[kRedirectCacheControl].push({
+        statusCode,
+        headers: { ...headers },
+        receivedAt: Date.now()
+      });
+      const { origin, pathname, search } = util.parseURL(new URL(this.location, requestUrl));
       const path = search ? `${pathname}${search}` : pathname;
       const redirectUrlString = `${origin}${path}`;
       for (const historyUrl of this.history) {
@@ -17824,8 +18286,12 @@ var require_redirect_handler = __commonJS(function(exports, module) {
           throw new InvalidArgumentError(`Redirect loop detected. Cannot redirect to ${origin}. This typically happens when using a Client or Pool with cross-origin redirects. Use an Agent for cross-origin redirects.`);
         }
       }
-      this.opts.headers = cleanRequestHeaders(this.opts.headers, removeContentHeaders, requestOrigin !== origin, this.stripHeadersOnRedirect, this.stripHeadersOnCrossOriginRedirect);
+      const crossOrigin = !requestOrigin || new URL(requestOrigin).origin !== origin;
+      this.opts.headers = cleanRequestHeaders(this.opts.headers, removeContentHeaders, crossOrigin, this.stripHeadersOnRedirect, this.stripHeadersOnCrossOriginRedirect);
       this.opts.path = path;
+      if (crossOrigin && this.opts.servername != null) {
+        this.opts.servername = null;
+      }
       this.opts.origin = origin;
       this.opts[kRequestOrigin] = origin;
       this.opts.query = null;
@@ -17845,6 +18311,13 @@ var require_redirect_handler = __commonJS(function(exports, module) {
     onResponseError(controller, error) {
       this.handler.onResponseError?.(controller, error);
     }
+  }
+  function buildRequestUrl(origin, path) {
+    const base = new URL(origin);
+    if (typeof path === "string" && path[0] === "/") {
+      return new URL(`${base.origin}${path}`);
+    }
+    return new URL(path, base);
   }
   function shouldRemoveHeader(header, removeContent, unknownOrigin, stripHeaders, stripHeadersOnCrossOrigin) {
     const name = util.headerNameToString(header);
@@ -17881,9 +18354,17 @@ var require_redirect_handler = __commonJS(function(exports, module) {
   function cleanRequestHeaders(headers, removeContent, unknownOrigin, stripHeaders, stripHeadersOnCrossOrigin) {
     const ret = [];
     if (Array.isArray(headers)) {
-      for (let i = 0;i < headers.length; i += 2) {
-        if (!shouldRemoveHeader(headers[i], removeContent, unknownOrigin, stripHeaders, stripHeadersOnCrossOrigin)) {
-          ret.push(headers[i], headers[i + 1]);
+      if (headers.length > 0 && Array.isArray(headers[0])) {
+        for (const [key, value] of headers) {
+          if (!shouldRemoveHeader(key, removeContent, unknownOrigin, stripHeaders, stripHeadersOnCrossOrigin)) {
+            ret.push(key, value);
+          }
+        }
+      } else {
+        for (let i = 0;i < headers.length; i += 2) {
+          if (!shouldRemoveHeader(headers[i], removeContent, unknownOrigin, stripHeaders, stripHeadersOnCrossOrigin)) {
+            ret.push(headers[i], headers[i + 1]);
+          }
         }
       }
     } else if (headers && typeof headers === "object") {
@@ -17904,8 +18385,9 @@ var require_redirect_handler = __commonJS(function(exports, module) {
 // node_modules/undici/lib/interceptor/redirect.js
 var require_redirect = __commonJS(function(exports, module) {
   var RedirectHandler = require_redirect_handler();
+  var { kInterceptorKind } = require_symbols();
   function createRedirectInterceptor({ maxRedirections: defaultMaxRedirections, throwOnMaxRedirect: defaultThrowOnMaxRedirect, stripHeadersOnRedirect: defaultStripHeadersOnRedirect, stripHeadersOnCrossOriginRedirect: defaultStripHeadersOnCrossOriginRedirect } = {}) {
-    return (dispatch) => {
+    const interceptor = (dispatch) => {
       return function Intercept(opts, handler) {
         const { maxRedirections = defaultMaxRedirections, throwOnMaxRedirect = defaultThrowOnMaxRedirect, stripHeadersOnRedirect = defaultStripHeadersOnRedirect, stripHeadersOnCrossOriginRedirect = defaultStripHeadersOnCrossOriginRedirect, ...rest } = opts;
         if (maxRedirections == null || maxRedirections === 0) {
@@ -17913,9 +18395,12 @@ var require_redirect = __commonJS(function(exports, module) {
         }
         const dispatchOpts = { ...rest, throwOnMaxRedirect, stripHeadersOnRedirect, stripHeadersOnCrossOriginRedirect };
         const redirectHandler = new RedirectHandler(dispatch, maxRedirections, dispatchOpts, handler);
+        dispatchOpts.body = redirectHandler.opts.body;
         return dispatch(dispatchOpts, redirectHandler);
       };
     };
+    interceptor[kInterceptorKind] = "redirect";
+    return interceptor;
   }
   module.exports = createRedirectInterceptor;
 });
@@ -18040,10 +18525,12 @@ var require_retry = __commonJS(function(exports, module) {
   module.exports = (globalOpts) => {
     return (dispatch) => {
       return function retryInterceptor(opts, handler) {
-        return dispatch(opts, new RetryHandler({ ...opts, retryOptions: { ...globalOpts, ...opts.retryOptions } }, {
+        const retryHandler = new RetryHandler({ ...opts, retryOptions: { ...globalOpts, ...opts.retryOptions } }, {
           handler,
           dispatch
-        }));
+        });
+        const { body } = retryHandler.opts;
+        return dispatch(body === opts.body ? opts : { ...opts, body }, retryHandler);
       };
     };
   };
@@ -18086,7 +18573,7 @@ var require_dump = __commonJS(function(exports, module) {
       return super.onResponseStart(controller, statusCode, headers, statusMessage);
     }
     onResponseError(controller, err) {
-      super.onResponseError(controller, this.aborted === true ? this.reason : err);
+      super.onResponseError(controller, this.aborted === true ? this.reason ?? err ?? new RequestAbortedError : err);
     }
     onResponseData(controller, chunk) {
       this.#size = this.#size + chunk.length;
@@ -18100,7 +18587,7 @@ var require_dump = __commonJS(function(exports, module) {
     }
     onResponseEnd(controller, trailers) {
       if (this.aborted === true) {
-        super.onResponseError(controller, this.reason);
+        super.onResponseError(controller, this.reason ?? new RequestAbortedError);
         return;
       }
       super.onResponseEnd(controller, this.#dumped ? {} : trailers);
@@ -18556,8 +19043,17 @@ var require_cache = __commonJS(function(exports, module) {
   var MAX_DELTA_SECONDS = 2147483647;
   var RESTRICTIVE_DIRECTIVE_NAMES = ["no-store", "private", "no-cache"];
   var kInvalidCacheControlDirectives = /* @__PURE__ */ Symbol("invalid cache-control directives");
+  function isOWS(code) {
+    return code === 32 || code === 9;
+  }
   function trimOWS(value) {
-    return value.replace(/^[\t ]+|[\t ]+$/g, "");
+    let start = 0;
+    let end = value.length;
+    while (start < end && isOWS(value.charCodeAt(start)))
+      start++;
+    while (end > start && isOWS(value.charCodeAt(end - 1)))
+      end--;
+    return start === 0 && end === value.length ? value : value.substring(start, end);
   }
   function arrayIncludes(array, value) {
     for (let i = 0;i < array.length; i++) {
@@ -18568,10 +19064,16 @@ var require_cache = __commonJS(function(exports, module) {
     return false;
   }
   function trimOWSStart(value) {
-    return value.replace(/^[\t ]+/, "");
+    let start = 0;
+    while (start < value.length && isOWS(value.charCodeAt(start)))
+      start++;
+    return start === 0 ? value : value.substring(start);
   }
   function trimOWSEnd(value) {
-    return value.replace(/[\t ]+$/, "");
+    let end = value.length;
+    while (end > 0 && isOWS(value.charCodeAt(end - 1)))
+      end--;
+    return end === value.length ? value : value.substring(0, end);
   }
   function findUnescapedQuote(value, start) {
     let escaped = false;
@@ -18814,6 +19316,34 @@ var require_cache = __commonJS(function(exports, module) {
       throw new TypeError(`expected value.etag to be string, got ${typeof value.etag}`);
     }
   }
+  var COALESCE_THRESHOLD = 64 * 1024;
+  var COALESCE_MAX_CHUNKS = 1024;
+  function createBodyChunkCoalescer(body) {
+    let pendingChunks = [];
+    let pendingSize = 0;
+    const flush = () => {
+      if (pendingChunks.length === 1) {
+        body.push(pendingChunks[0]);
+      } else if (pendingChunks.length > 1) {
+        body.push(Buffer.concat(pendingChunks, pendingSize));
+      }
+      pendingChunks = [];
+      pendingSize = 0;
+    };
+    const push = (chunk) => {
+      if (chunk.byteLength >= COALESCE_THRESHOLD) {
+        flush();
+        body.push(chunk);
+      } else {
+        pendingChunks.push(chunk);
+        pendingSize += chunk.byteLength;
+        if (pendingSize >= COALESCE_THRESHOLD || pendingChunks.length >= COALESCE_MAX_CHUNKS) {
+          flush();
+        }
+      }
+    };
+    return { push, flush };
+  }
   function parseCacheControlHeader(header) {
     const output = {};
     const invalidNumericDirectives = new Set;
@@ -18930,7 +19460,9 @@ var require_cache = __commonJS(function(exports, module) {
                 output[key] = true;
               } else if (output[key] !== true) {
                 if (key in output) {
-                  output[key] = output[key].concat(headers);
+                  for (let j = 0;j < headers.length; j++) {
+                    output[key].push(headers[j]);
+                  }
                 } else {
                   output[key] = headers;
                 }
@@ -18941,7 +19473,7 @@ var require_cache = __commonJS(function(exports, module) {
                 output[key] = true;
               } else if (output[key] !== true) {
                 if (key in output) {
-                  output[key] = output[key].concat(fieldName);
+                  output[key].push(fieldName);
                 } else {
                   output[key] = [fieldName];
                 }
@@ -19018,6 +19550,43 @@ var require_cache = __commonJS(function(exports, module) {
   function isInvalidOrWildcardVaryHeader(varyHeader) {
     return hasVaryStar(varyHeader) || parseVaryHeader(varyHeader, {}) === undefined;
   }
+  function revalidationResponseAddsVary(cachedValue, varyDirectives) {
+    if (!varyDirectives) {
+      return false;
+    }
+    for (const key in varyDirectives) {
+      if (cachedValue.vary == null || !Object.hasOwn(cachedValue.vary, key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function revalidationResponseChangesVary(cachedValue, varyDirectives) {
+    if (!varyDirectives) {
+      return false;
+    }
+    if (revalidationResponseAddsVary(cachedValue, varyDirectives)) {
+      return true;
+    }
+    for (const key in cachedValue.vary) {
+      if (!Object.hasOwn(varyDirectives, key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function revalidationTargetMatchesCacheKey(cacheKey, history) {
+    if (!Array.isArray(history) || history.length === 0) {
+      return true;
+    }
+    try {
+      const cachedUrl = new URL(cacheKey.path, cacheKey.origin);
+      const responseUrl = history[history.length - 1];
+      return responseUrl.origin === cachedUrl.origin && responseUrl.pathname === cachedUrl.pathname && responseUrl.search === cachedUrl.search;
+    } catch {
+      return false;
+    }
+  }
   function isEtagUsable(etag) {
     if (etag.length <= 2) {
       return false;
@@ -19029,6 +19598,21 @@ var require_cache = __commonJS(function(exports, module) {
       return etag.length !== 4;
     }
     return false;
+  }
+  function revalidationEtagMatchesCachedValue(cachedValue, headers) {
+    if (!Object.hasOwn(headers ?? {}, "etag")) {
+      return true;
+    }
+    const responseEtag = headers.etag;
+    const cachedEtag = cachedValue.etag;
+    if (typeof responseEtag !== "string" || typeof cachedEtag !== "string" || !isEtagUsable(responseEtag) || !isEtagUsable(cachedEtag)) {
+      return false;
+    }
+    if (!responseEtag.startsWith("W/")) {
+      return responseEtag === cachedEtag;
+    }
+    const cachedOpaqueTag = cachedEtag.startsWith("W/") ? cachedEtag.slice(2) : cachedEtag;
+    return responseEtag.slice(2) === cachedOpaqueTag;
   }
   function assertCacheStore(store, name = "CacheStore") {
     if (typeof store !== "object" || store === null) {
@@ -19073,15 +19657,21 @@ var require_cache = __commonJS(function(exports, module) {
     normalizeHeaders,
     assertCacheKey,
     assertCacheValue,
+    createBodyChunkCoalescer,
     parseCacheControlHeader,
     hasInvalidCacheControlDirective,
     parseVaryHeader,
     hasVaryStar,
+    revalidationResponseAddsVary,
+    revalidationResponseChangesVary,
+    revalidationTargetMatchesCacheKey,
     isInvalidOrWildcardVaryHeader,
     isEtagUsable,
+    revalidationEtagMatchesCachedValue,
     assertCacheMethods,
     assertCacheStore,
-    makeDeduplicationKey
+    makeDeduplicationKey,
+    trimOWS
   };
 });
 
@@ -19589,10 +20179,15 @@ var require_cache_handler = __commonJS(function(exports, module) {
   var {
     parseCacheControlHeader,
     hasInvalidCacheControlDirective,
+    revalidationResponseChangesVary,
+    revalidationTargetMatchesCacheKey,
     parseVaryHeader,
     hasVaryStar,
     isInvalidOrWildcardVaryHeader,
-    isEtagUsable
+    isEtagUsable,
+    trimOWS,
+    revalidationEtagMatchesCachedValue,
+    revalidationResponseAddsVary
   } = require_cache();
   var { parseHttpDate } = require_date();
   function noop() {}
@@ -19673,9 +20268,6 @@ var require_cache_handler = __commonJS(function(exports, module) {
   ];
   var MAX_RESPONSE_AGE = 2147483647000;
   var REVALIDATION_ONLY_RETENTION = 86400000;
-  function trimOWS(value) {
-    return value.replace(/^[\t ]+|[\t ]+$/g, "");
-  }
   function arrayIncludes(array, value) {
     for (let i = 0;i < array.length; i++) {
       if (array[i] === value) {
@@ -19683,6 +20275,15 @@ var require_cache_handler = __commonJS(function(exports, module) {
       }
     }
     return false;
+  }
+  function appendVaryValues(target, varyValue) {
+    if (Array.isArray(varyValue)) {
+      for (let i = 0;i < varyValue.length; i++) {
+        target.push(varyValue[i]);
+      }
+    } else if (varyValue != null) {
+      target.push(varyValue);
+    }
   }
   function appendConnectionHeaderTokens(headersToRemove, connectionHeader) {
     const values = Array.isArray(connectionHeader) ? connectionHeader : [connectionHeader];
@@ -19745,6 +20346,9 @@ var require_cache_handler = __commonJS(function(exports, module) {
     deleteLocationTargets(store, cacheKey, resHeaders.location);
     deleteLocationTargets(store, cacheKey, resHeaders["content-location"]);
   }
+  function requestCarriesCredentials(headers) {
+    return headers != null && (Object.hasOwn(headers, "authorization") || Object.hasOwn(headers, "cookie") || Object.hasOwn(headers, "proxy-authorization"));
+  }
 
   class CacheHandler {
     #cacheKey;
@@ -19755,12 +20359,14 @@ var require_cache_handler = __commonJS(function(exports, module) {
     #downstreamController;
     #writeStream;
     #history;
-    constructor({ store, type, cacheByDefault }, cacheKey, handler) {
+    #onInvalidRevalidation;
+    constructor({ store, type, cacheByDefault, onInvalidRevalidation }, cacheKey, handler) {
       this.#store = store;
       this.#cacheType = type;
       this.#cacheByDefault = cacheByDefault;
       this.#cacheKey = cacheKey;
       this.#handler = handler;
+      this.#onInvalidRevalidation = onInvalidRevalidation;
     }
     onRequestStart(controller, context) {
       this.#writeStream?.destroy();
@@ -19785,20 +20391,21 @@ var require_cache_handler = __commonJS(function(exports, module) {
         invalidateUnsafeRequest(this.#store, this.#cacheKey, resHeaders);
         return downstreamOnHeaders();
       }
-      if (this.#history && this.#history.length > 0) {
-        const finalUrl = this.#history[this.#history.length - 1];
-        if (!sameOrigin(finalUrl.origin, this.#cacheKey.origin)) {
-          return downstreamOnHeaders();
-        }
+      if (this.#history && this.#history.length > 1 && requestCarriesCredentials(this.#cacheKey.headers)) {
+        return downstreamOnHeaders();
       }
-      const redirectCacheControl = this.#history?.[kRedirectCacheControl];
-      if (redirectCacheControl) {
-        for (const hopCacheControl of redirectCacheControl) {
-          const hopDirectives = hopCacheControl ? parseCacheControlHeader(hopCacheControl) : {};
-          if (hopDirectives["no-store"] === true || this.#cacheType === "shared" && hopDirectives.private === true) {
+      if (this.#history && this.#history.length > 0) {
+        for (const hopUrl of this.#history) {
+          if (!sameOrigin(hopUrl.origin, this.#cacheKey.origin)) {
             return downstreamOnHeaders();
           }
         }
+      }
+      const now = Date.now();
+      const redirectHopInfo = this.#history?.[kRedirectCacheControl];
+      const redirectPolicy = redirectHopInfo?.length > 0 ? getRedirectPolicy(this.#cacheType, this.#cacheKey.method, redirectHopInfo, this.#cacheKey.headers, this.#cacheByDefault, now) : undefined;
+      if (redirectHopInfo?.length > 0 && redirectPolicy === undefined) {
+        return downstreamOnHeaders();
       }
       const cacheControlHeader = resHeaders["cache-control"];
       const cacheControlDirectives = cacheControlHeader ? parseCacheControlHeader(cacheControlHeader) : {};
@@ -19819,7 +20426,6 @@ var require_cache_handler = __commonJS(function(exports, module) {
         }
         return downstreamOnHeaders();
       }
-      const now = Date.now();
       const resAge = Object.hasOwn(resHeaders, "age") ? getAge(resHeaders.age) : undefined;
       if (resAge !== undefined && resAge >= MAX_RESPONSE_AGE) {
         deleteCachedValueIfNotModified(statusCode, this.#store, this.#cacheKey);
@@ -19842,27 +20448,53 @@ var require_cache_handler = __commonJS(function(exports, module) {
         return downstreamOnHeaders();
       }
       const baseTime = now - currentAge;
-      const absoluteStaleAt = staleAt + baseTime;
+      let absoluteStaleAt = staleAt + baseTime;
+      if (redirectPolicy !== undefined) {
+        absoluteStaleAt = Math.min(absoluteStaleAt, redirectPolicy.staleAt);
+      }
       if (now >= absoluteStaleAt && !revalidationOnly) {
         deleteCachedValueIfNotModified(statusCode, this.#store, this.#cacheKey);
         return downstreamOnHeaders();
       }
       let varyDirectives;
-      if (this.#cacheKey.headers && resHeaders.vary) {
-        varyDirectives = parseVaryHeader(resHeaders.vary, this.#cacheKey.headers);
-        if (!varyDirectives) {
-          return downstreamOnHeaders();
+      const combinedVary = [];
+      if (redirectHopInfo) {
+        for (const hop of redirectHopInfo) {
+          appendVaryValues(combinedVary, hop?.headers?.vary);
+        }
+      }
+      appendVaryValues(combinedVary, resHeaders.vary);
+      if (combinedVary.length > 0) {
+        for (const varyHeader of combinedVary) {
+          if (hasVaryStar(varyHeader)) {
+            return downstreamOnHeaders();
+          }
+        }
+        if (this.#cacheKey.headers) {
+          varyDirectives = parseVaryHeader(combinedVary, this.#cacheKey.headers);
+          if (!varyDirectives) {
+            return downstreamOnHeaders();
+          }
+        }
+      }
+      let effectiveCacheControlDirectives = cacheControlDirectives;
+      if (redirectPolicy !== undefined) {
+        effectiveCacheControlDirectives = { ...cacheControlDirectives };
+        delete effectiveCacheControlDirectives["stale-while-revalidate"];
+        delete effectiveCacheControlDirectives["stale-if-error"];
+        if (redirectPolicy.requiresRevalidation === true) {
+          effectiveCacheControlDirectives["proxy-revalidate"] = true;
         }
       }
       const cachedAt = baseTime;
-      const deleteAt = determineDeleteAt(baseTime, now, cacheControlDirectives, absoluteStaleAt);
+      const deleteAt = determineDeleteAt(baseTime, now, effectiveCacheControlDirectives, absoluteStaleAt);
       const strippedHeaders = stripNecessaryHeaders(resHeaders, cacheControlDirectives);
       const value = {
         statusCode,
         statusMessage,
         headers: strippedHeaders,
         vary: varyDirectives,
-        cacheControlDirectives,
+        cacheControlDirectives: effectiveCacheControlDirectives,
         cachedAt,
         staleAt: absoluteStaleAt,
         deleteAt
@@ -19876,10 +20508,31 @@ var require_cache_handler = __commonJS(function(exports, module) {
           done = true;
           this.#downstreamController.release();
         };
+        const failReplay = (err) => {
+          if (done) {
+            return;
+          }
+          done = true;
+          controller.abort(err);
+        };
         const handle304 = (cachedValue) => {
           if (!cachedValue) {
             downstreamOnHeaders();
             finish304();
+            return;
+          }
+          const targetMatches = revalidationTargetMatchesCacheKey(this.#cacheKey, this.#history);
+          const refetch = targetMatches && (!revalidationEtagMatchesCachedValue(cachedValue, resHeaders) || revalidationResponseAddsVary(cachedValue, varyDirectives));
+          if (!targetMatches || refetch || revalidationResponseChangesVary(cachedValue, varyDirectives)) {
+            if (util.isStream(cachedValue.body)) {
+              cachedValue.body.on("error", noop).destroy();
+            }
+            deleteCachedValue(this.#store, this.#cacheKey);
+            downstreamOnHeaders();
+            finish304();
+            if (refetch) {
+              this.#onInvalidRevalidation?.(this.#cacheKey);
+            }
             return;
           }
           value.statusCode = cachedValue.statusCode;
@@ -19899,14 +20552,18 @@ var require_cache_handler = __commonJS(function(exports, module) {
               if (done) {
                 return;
               }
-              for (const chunk of bodyIterator) {
-                const full = this.#writeStream?.write(chunk) === false;
-                this.#handler.onResponseData?.(this.#downstreamController, chunk);
-                if (full) {
-                  return;
+              try {
+                for (const chunk of bodyIterator) {
+                  const full = this.#writeStream?.write(chunk) === false;
+                  this.#handler.onResponseData?.(this.#downstreamController, chunk);
+                  if (full) {
+                    return;
+                  }
                 }
+                finish304();
+              } catch (err) {
+                failReplay(err);
               }
-              finish304();
             };
             this.#writeStream.on("error", function() {
               handler.#writeStream = undefined;
@@ -19923,8 +20580,13 @@ var require_cache_handler = __commonJS(function(exports, module) {
             streamCachedBody();
           } else if (typeof cachedValue.body.on === "function") {
             cachedValue.body.on("data", (chunk) => {
-              this.#writeStream?.write(chunk);
-              this.#handler.onResponseData?.(this.#downstreamController, chunk);
+              try {
+                this.#writeStream?.write(chunk);
+                this.#handler.onResponseData?.(this.#downstreamController, chunk);
+              } catch (err) {
+                cachedValue.body.destroy();
+                failReplay(err);
+              }
             }).on("end", () => {
               this.#writeStream?.end();
               finish304();
@@ -20039,6 +20701,65 @@ var require_cache_handler = __commonJS(function(exports, module) {
     }
     return true;
   }
+  function getRedirectPolicy(cacheType, method, redirectHops, reqHeaders, cacheByDefault, now) {
+    let staleAt = Infinity;
+    let requiresRevalidation = false;
+    for (const hop of redirectHops) {
+      const hopPolicy = getRedirectHopPolicy(cacheType, method, hop, reqHeaders, cacheByDefault);
+      if (hopPolicy === undefined || hopPolicy.staleAt <= now) {
+        return;
+      }
+      staleAt = Math.min(staleAt, hopPolicy.staleAt);
+      requiresRevalidation ||= hopPolicy.requiresRevalidation;
+    }
+    return { staleAt, requiresRevalidation };
+  }
+  function getRedirectHopPolicy(cacheType, method, hop, reqHeaders, cacheByDefault) {
+    if (!Number.isInteger(hop?.statusCode) || !Number.isFinite(hop?.receivedAt)) {
+      return;
+    }
+    const hopHeaders = hop.headers ?? {};
+    const cacheControlHeader = hopHeaders["cache-control"];
+    const hopCacheControl = cacheControlHeader ? parseCacheControlHeader(cacheControlHeader) : {};
+    if (hopHeaders.vary && hasVaryStar(hopHeaders.vary)) {
+      return;
+    }
+    if (hopCacheControl["no-store"] === true) {
+      return;
+    }
+    if (cacheType === "shared" && Object.hasOwn(hopCacheControl, "private")) {
+      return;
+    }
+    if (Object.hasOwn(hopCacheControl, "no-cache") || hopCacheControl["must-revalidate"] === true || cacheType === "shared" && hopCacheControl["proxy-revalidate"] === true) {
+      return;
+    }
+    const heuristicallyCacheable = hopHeaders["last-modified"] && arrayIncludes(HEURISTICALLY_CACHEABLE_STATUS_CODES, hop.statusCode);
+    if (!cacheControlHeader && !hopHeaders.expires && !heuristicallyCacheable && !cacheByDefault) {
+      return;
+    }
+    if (!canCacheResponse(cacheType, method, hop.statusCode, hopHeaders, hopCacheControl, reqHeaders)) {
+      return;
+    }
+    const age = Object.hasOwn(hopHeaders, "age") ? getAge(hopHeaders.age) : undefined;
+    if (age !== undefined && age >= MAX_RESPONSE_AGE) {
+      return;
+    }
+    const responseDate = Object.hasOwn(hopHeaders, "date") ? getDate(hopHeaders.date) : undefined;
+    if (responseDate === null) {
+      return;
+    }
+    const apparentAge = responseDate ? Math.max(0, hop.receivedAt - responseDate.getTime()) : 0;
+    const currentAge = Math.max(apparentAge, age ?? 0);
+    const hasValidator = typeof hopHeaders.etag === "string" && isEtagUsable(hopHeaders.etag) || typeof hopHeaders["last-modified"] === "string";
+    const freshnessLifetime = determineStaleAt(cacheType, hop.receivedAt, age, hopHeaders, responseDate, hopCacheControl, hasValidator) ?? cacheByDefault;
+    if (freshnessLifetime === undefined) {
+      return;
+    }
+    return {
+      staleAt: hop.receivedAt - currentAge + freshnessLifetime,
+      requiresRevalidation: cacheType === "shared" && Object.hasOwn(hopCacheControl, "s-maxage")
+    };
+  }
   function getDate(dateHeader) {
     let dateValue = dateHeader;
     if (Array.isArray(dateValue)) {
@@ -20063,7 +20784,7 @@ var require_cache_handler = __commonJS(function(exports, module) {
     if (typeof ageValue !== "string" || !/^[\t ]*[0-9]+[\t ]*$/.test(ageValue)) {
       return MAX_RESPONSE_AGE;
     }
-    const age = BigInt(ageValue.replace(/^[\t ]+|[\t ]+$/g, ""));
+    const age = BigInt(trimOWS(ageValue));
     if (age >= BigInt(MAX_RESPONSE_AGE / 1000)) {
       return MAX_RESPONSE_AGE;
     }
@@ -20193,7 +20914,7 @@ var require_cache_handler = __commonJS(function(exports, module) {
 var require_memory_cache_store = __commonJS(function(exports, module) {
   var { Writable } = __require("node:stream");
   var { EventEmitter } = __require("node:events");
-  var { assertCacheKey, assertCacheValue } = require_cache();
+  var { assertCacheKey, assertCacheValue, createBodyChunkCoalescer } = require_cache();
 
   class MemoryCacheStore extends EventEmitter {
     #maxCount = 1024;
@@ -20264,6 +20985,7 @@ var require_memory_cache_store = __commonJS(function(exports, module) {
       const topLevelKey = `${key.origin}:${key.path}`;
       const store = this;
       const entry = { ...key, ...val, body: [], size: 0 };
+      const coalescer = createBodyChunkCoalescer(entry.body);
       return new Writable({
         write(chunk, encoding, callback) {
           if (typeof chunk === "string") {
@@ -20273,11 +20995,12 @@ var require_memory_cache_store = __commonJS(function(exports, module) {
           if (entry.size > store.#maxEntrySize) {
             this.destroy();
           } else {
-            entry.body.push(chunk);
+            coalescer.push(chunk);
           }
           callback(null);
         },
         final(callback) {
+          coalescer.flush();
           let entries = store.#entries.get(topLevelKey);
           if (entries) {
             store.#entries.delete(topLevelKey);
@@ -20486,12 +21209,18 @@ var require_cache2 = __commonJS(function(exports, module) {
     getInterceptorOrigin,
     makeCacheKey,
     normalizeHeaders,
+    revalidationResponseAddsVary,
+    revalidationTargetMatchesCacheKey,
     parseCacheControlHeader,
     isInvalidOrWildcardVaryHeader,
-    parseVaryHeader
+    parseVaryHeader,
+    trimOWS,
+    revalidationEtagMatchesCachedValue
   } = require_cache();
   var { AbortError } = require_errors();
+  var { kQueuedAbort } = require_symbols();
   var { parseHttpDate } = require_date();
+  var { kInterceptorKind } = require_symbols();
   function assertCacheOrigins(origins, name) {
     if (origins === undefined)
       return;
@@ -20506,9 +21235,6 @@ var require_cache2 = __commonJS(function(exports, module) {
     }
   }
   var nop = () => {};
-  function trimOWS(value) {
-    return value.replace(/^[\t ]+|[\t ]+$/g, "");
-  }
   function arrayIncludes(array, value) {
     for (let i = 0;i < array.length; i++) {
       if (array[i] === value) {
@@ -20536,6 +21262,27 @@ var require_cache2 = __commonJS(function(exports, module) {
       }
     }
     return false;
+  }
+  var defaultPorts = { "http:": "80", "https:": "443" };
+  function hostHeaderMatchesOrigin(headers, origin) {
+    if (!Object.hasOwn(headers, "host")) {
+      return true;
+    }
+    const host = headers.host;
+    if (typeof host !== "string") {
+      return false;
+    }
+    let url;
+    try {
+      url = new URL(origin);
+    } catch {
+      return false;
+    }
+    const value = host.toLowerCase();
+    if (value === url.host) {
+      return true;
+    }
+    return url.port === "" && defaultPorts[url.protocol] !== undefined && value === `${url.host}:${defaultPorts[url.protocol]}`;
   }
   function needsRevalidation(result, cacheControlDirectives, { headers = {} }) {
     if (cacheControlDirectives?.["no-cache"]) {
@@ -20565,17 +21312,6 @@ var require_cache2 = __commonJS(function(exports, module) {
   }
   function revalidationResponseUpdatesCacheControl(headers) {
     return headers["cache-control"] !== undefined;
-  }
-  function revalidationResponseAddsVary(result, varyDirectives) {
-    if (!varyDirectives) {
-      return false;
-    }
-    for (const key in varyDirectives) {
-      if (result.vary == null || !Object.hasOwn(result.vary, key)) {
-        return true;
-      }
-    }
-    return false;
   }
   function deleteCachedValue(store, cacheKey) {
     try {
@@ -20702,18 +21438,23 @@ var require_cache2 = __commonJS(function(exports, module) {
     };
     stream.on("error", function(err) {
       if (!this.readableEnded) {
-        if (typeof handler.onResponseError === "function") {
-          handler.onResponseError(controller, err);
-        } else {
-          throw err;
-        }
+        handler.onResponseError?.(controller, err);
       }
     }).on("close", function() {
       if (!this.errored) {
-        handler.onResponseEnd?.(controller, {});
+        try {
+          handler.onResponseEnd?.(controller, {});
+        } catch (err) {
+          handler.onResponseError?.(controller, err);
+        }
       }
     });
-    handler.onRequestStart?.(controller, context);
+    try {
+      handler.onRequestStart?.(controller, context);
+    } catch (err) {
+      stream.destroy(err);
+      return;
+    }
     if (stream.destroyed) {
       return;
     }
@@ -20722,12 +21463,21 @@ var require_cache2 = __commonJS(function(exports, module) {
       headers.warning = '110 - "response is stale"';
     }
     controller.rawHeaders = util.toRawHeaders(headers);
-    handler.onResponseStart?.(controller, result.statusCode, headers, result.statusMessage);
+    try {
+      handler.onResponseStart?.(controller, result.statusCode, headers, result.statusMessage);
+    } catch (err) {
+      stream.destroy(err);
+      return;
+    }
     if (opts.method === "HEAD") {
       stream.destroy();
     } else {
       stream.on("data", function(chunk) {
-        handler.onResponseData?.(controller, chunk);
+        try {
+          handler.onResponseData?.(controller, chunk);
+        } catch (err) {
+          stream.destroy(err);
+        }
       });
     }
   }
@@ -20758,17 +21508,23 @@ var require_cache2 = __commonJS(function(exports, module) {
         sendCachedValue(handler, opts, result, age, null, true);
         queueMicrotask(() => {
           const headers = makeRevalidationHeaders(opts, result);
-          dispatch({
-            ...opts,
-            headers
-          }, new CacheHandler(globalOpts, cacheKey, {
+          const updateCacheOnly = {
             onRequestStart() {},
             onRequestUpgrade() {},
             onResponseStart() {},
             onResponseData() {},
             onResponseEnd() {},
             onResponseError() {}
-          }));
+          };
+          const backgroundRefetch = () => {
+            deleteCachedValue(globalOpts.store, cacheKey);
+            dispatch({ ...opts, [kQueuedAbort]: undefined }, new CacheHandler(globalOpts, cacheKey, updateCacheOnly));
+          };
+          dispatch({
+            ...opts,
+            headers,
+            [kQueuedAbort]: undefined
+          }, new CacheHandler({ ...globalOpts, onInvalidRevalidation: backgroundRefetch }, cacheKey, updateCacheOnly));
         });
         return true;
       }
@@ -20780,27 +21536,26 @@ var require_cache2 = __commonJS(function(exports, module) {
         }
       }
       const headers = makeRevalidationHeaders(opts, result);
+      const refetch = () => {
+        if (util.isStream(result.body)) {
+          result.body.on("error", nop).destroy();
+        }
+        deleteCachedValue(globalOpts.store, cacheKey);
+        return dispatch(opts, new CacheHandler(globalOpts, cacheKey, handler));
+      };
       return dispatch({
         ...opts,
         headers
       }, new CacheRevalidationHandler((success, context, statusCode, headers) => {
         if (success) {
           if (statusCode === 304) {
-            if (revalidationResponseDisallowsCachedReuse(globalOpts.type, headers)) {
-              if (util.isStream(result.body)) {
-                result.body.on("error", nop).destroy();
-              }
-              deleteCachedValue(globalOpts.store, cacheKey);
-              return dispatch(opts, new CacheHandler(globalOpts, cacheKey, handler));
+            if (!revalidationTargetMatchesCacheKey(cacheKey, context?.history) || !revalidationEtagMatchesCachedValue(result, headers) || revalidationResponseDisallowsCachedReuse(globalOpts.type, headers)) {
+              return refetch();
             }
             if (revalidationResponseUpdatesCacheControl(headers)) {
               deleteCachedValue(globalOpts.store, cacheKey);
             } else if (revalidationResponseAddsVary(result, headers.vary ? parseVaryHeader(headers.vary, opts.headers) : undefined)) {
-              if (util.isStream(result.body)) {
-                result.body.on("error", nop).destroy();
-              }
-              deleteCachedValue(globalOpts.store, cacheKey);
-              return dispatch(opts, new CacheHandler(globalOpts, cacheKey, handler));
+              return refetch();
             }
           }
           sendCachedValue(handler, opts, result, age, context, stale);
@@ -20847,7 +21602,7 @@ var require_cache2 = __commonJS(function(exports, module) {
         safeMethodsToNotCache.push(method);
       }
     }
-    return (dispatch, interceptorOrigin) => {
+    const interceptor = (dispatch, interceptorOrigin) => {
       return (opts, handler) => {
         const requestOrigin = getInterceptorOrigin(opts, interceptorOrigin);
         if (!requestOrigin || arrayIncludes(safeMethodsToNotCache, opts.method)) {
@@ -20880,18 +21635,47 @@ var require_cache2 = __commonJS(function(exports, module) {
         if (reqCacheControl?.["no-store"]) {
           return dispatch(opts, handler);
         }
+        if (!hostHeaderMatchesOrigin(opts.headers, requestOrigin)) {
+          if (reqCacheControl?.["only-if-cached"] && arrayIncludes(util.safeHTTPMethods, opts.method)) {
+            return handleUncachedResponse(dispatch, globalOpts, undefined, handler, opts, reqCacheControl);
+          }
+          return dispatch(opts, handler);
+        }
         const cacheKey = makeCacheKey(opts, requestOrigin);
         if (!arrayIncludes(util.safeHTTPMethods, opts.method)) {
           return dispatch(opts, new CacheHandler(globalOpts, cacheKey, handler));
         }
         const result = store.get(cacheKey);
         if (result && typeof result.then === "function") {
-          return result.then((result) => handleResult(dispatch, globalOpts, cacheKey, handler, opts, reqCacheControl, result));
+          return result.then((result) => handleResult(dispatch, globalOpts, cacheKey, handler, opts, reqCacheControl, result)).catch((err) => {
+            if (typeof handler.onResponseError === "function") {
+              handler.onResponseError({
+                rawHeaders: [],
+                rawTrailers: [],
+                pause() {},
+                resume() {},
+                get paused() {
+                  return false;
+                },
+                get aborted() {
+                  return false;
+                },
+                get reason() {
+                  return null;
+                },
+                abort() {}
+              }, err);
+            } else {
+              throw err;
+            }
+          });
         } else {
           return handleResult(dispatch, globalOpts, cacheKey, handler, opts, reqCacheControl, result);
         }
       };
     };
+    interceptor[kInterceptorKind] = "cache";
+    return interceptor;
   };
 });
 
@@ -20981,13 +21765,13 @@ var require_decompress = __commonJS(function(exports, module) {
       }
     });
   }
-  var warningEmitted = false;
 
   class DecompressHandler extends DecoratorHandler {
     #decompressors = [];
     #trailers;
     #skipStatusCodes;
     #skipErrorResponses;
+    #preserveHeaders;
     #maxSize;
     #decompressedSize = 0;
     #terminated = false;
@@ -20999,13 +21783,14 @@ var require_decompress = __commonJS(function(exports, module) {
     #completionPending = false;
     #finalDecompressor;
     #controller;
-    constructor(handler, { skipStatusCodes = defaultSkipStatusCodes, skipErrorResponses = true, maxSize = defaultMaxSize } = {}) {
+    constructor(handler, { skipStatusCodes = defaultSkipStatusCodes, skipErrorResponses = true, preserveHeaders = false, maxSize = defaultMaxSize } = {}) {
       if (!Number.isSafeInteger(maxSize) || maxSize < 0) {
         throw new InvalidArgumentError("maxSize must be a non-negative integer");
       }
       super(handler);
       this.#skipStatusCodes = skipStatusCodes;
       this.#skipErrorResponses = skipErrorResponses;
+      this.#preserveHeaders = preserveHeaders;
       this.#maxSize = maxSize;
       this.#controller = new DecompressController(() => this.#onDownstreamPause(), () => this.#onDownstreamResume(), (reason) => {
         if (this.#inputEnded && !this.#terminated) {
@@ -21206,8 +21991,12 @@ var require_decompress = __commonJS(function(exports, module) {
         return super.onResponseStart(this.#controller, statusCode, headers, statusMessage);
       }
       this.#decompressors = decompressors;
-      const { "content-encoding": _, "content-length": __, ...newHeaders } = headers;
-      if (this.#controller.rawHeaders) {
+      let newHeaders = headers;
+      if (!this.#preserveHeaders) {
+        const { "content-encoding": _, "content-length": __, ...decodedHeaders } = headers;
+        newHeaders = decodedHeaders;
+      }
+      if (!this.#preserveHeaders && this.#controller.rawHeaders) {
         const rawHeaders = this.#controller.rawHeaders;
         if (Array.isArray(rawHeaders)) {
           const filteredHeaders = [];
@@ -21270,10 +22059,6 @@ var require_decompress = __commonJS(function(exports, module) {
     }
   }
   function createDecompressInterceptor(options = {}) {
-    if (!warningEmitted) {
-      process.emitWarning("DecompressInterceptor is experimental and subject to change", "ExperimentalWarning");
-      warningEmitted = true;
-    }
     return (dispatch) => {
       return (opts, handler) => {
         if (opts.method === "HEAD") {
@@ -21587,6 +22372,7 @@ var require_deduplicate = __commonJS(function(exports, module) {
   var util = require_util();
   var DeduplicationHandler = require_deduplication_handler();
   var { getInterceptorOrigin, normalizeHeaders, makeCacheKey, makeDeduplicationKey } = require_cache();
+  var { kInterceptorKind } = require_symbols();
   var pendingRequestsChannel = diagnosticsChannel.channel("undici:request:pending-requests");
   module.exports = (opts = {}) => {
     const {
@@ -21618,10 +22404,13 @@ var require_deduplicate = __commonJS(function(exports, module) {
     const skipHeaderNamesSet = new Set(skipHeaderNames.map((name) => name.toLowerCase()));
     const excludeHeaderNamesSet = new Set(excludeHeaderNames.map((name) => name.toLowerCase()));
     const pendingRequests = new Map;
-    return (dispatch, interceptorOrigin) => {
+    const interceptor = (dispatch, interceptorOrigin) => {
       return (opts, handler) => {
         const requestOrigin = getInterceptorOrigin(opts, interceptorOrigin);
         if (!requestOrigin || opts.upgrade || methods.includes(opts.method) === false) {
+          return dispatch(opts, handler);
+        }
+        if (opts.body != null) {
           return dispatch(opts, handler);
         }
         opts = {
@@ -21657,19 +22446,26 @@ var require_deduplicate = __commonJS(function(exports, module) {
         return dispatch(opts, deduplicationHandler);
       };
     };
+    interceptor[kInterceptorKind] = "deduplicate";
+    return interceptor;
   };
 });
 
 // node_modules/undici/lib/cache/sqlite-cache-store.js
 var require_sqlite_cache_store = __commonJS(function(exports, module) {
   var { Writable } = __require("node:stream");
-  var { assertCacheKey, assertCacheValue } = require_cache();
+  var { assertCacheKey, assertCacheValue, createBodyChunkCoalescer } = require_cache();
   var { zstdCompressSync, zstdDecompressSync } = __require("node:zlib");
   var DatabaseSync;
-  var VERSION = 4;
+  var VERSION = 5;
   var MAX_ENTRY_SIZE = 2 * 1000 * 1000 * 1000;
   var COMPRESS_THRESHOLD = 1024 * 1024;
   var hasZstd = typeof zstdCompressSync === "function" && typeof zstdDecompressSync === "function";
+  var SQLITE_BUSY = 5;
+  var SQLITE_LOCKED = 6;
+  function isLockedError(err) {
+    return err?.errcode === SQLITE_BUSY || err?.errcode === SQLITE_LOCKED;
+  }
   module.exports = class SqliteCacheStore {
     #maxEntrySize = MAX_ENTRY_SIZE;
     #maxCount = Infinity;
@@ -21815,7 +22611,7 @@ var require_sqlite_cache_store = __commonJS(function(exports, module) {
     }
     get(key) {
       assertCacheKey(key);
-      const value = this.#findValue(key);
+      const value = this.#lockSafe(() => this.#findValue(key));
       return value ? {
         body: value.body ? value.compressed === "zstd" ? zstdDecompressSync(Buffer.from(value.body.buffer, value.body.byteOffset, value.body.byteLength)) : Buffer.from(value.body.buffer, value.body.byteOffset, value.body.byteLength) : undefined,
         statusCode: value.statusCode,
@@ -21846,11 +22642,11 @@ var require_sqlite_cache_store = __commonJS(function(exports, module) {
           compressed = "zstd";
         }
       }
-      const existingValue = this.#findValue(key, true);
+      const existingValue = this.#lockSafe(() => this.#findValue(key, true));
       if (existingValue) {
-        this.#updateValueQuery.run(storedBody, compressed, value.deleteAt, value.statusCode, value.statusMessage, value.headers ? JSON.stringify(value.headers) : null, value.etag ? value.etag : null, value.cacheControlDirectives ? JSON.stringify(value.cacheControlDirectives) : null, value.vary ? JSON.stringify(value.vary) : null, value.cachedAt, value.staleAt, existingValue.id);
+        this.#lockSafe(() => this.#updateValueQuery.run(storedBody, compressed, value.deleteAt, value.statusCode, value.statusMessage, value.headers ? JSON.stringify(value.headers) : null, value.etag ? value.etag : null, value.cacheControlDirectives ? JSON.stringify(value.cacheControlDirectives) : null, value.vary ? JSON.stringify(value.vary) : null, value.cachedAt, value.staleAt, existingValue.id));
       } else {
-        this.#insertValueQuery.run(url, key.method, storedBody, compressed, value.deleteAt, value.statusCode, value.statusMessage, value.headers ? JSON.stringify(value.headers) : null, value.etag ? value.etag : null, value.cacheControlDirectives ? JSON.stringify(value.cacheControlDirectives) : null, value.vary ? JSON.stringify(value.vary) : null, value.cachedAt, value.staleAt);
+        this.#lockSafe(() => this.#insertValueQuery.run(url, key.method, storedBody, compressed, value.deleteAt, value.statusCode, value.statusMessage, value.headers ? JSON.stringify(value.headers) : null, value.etag ? value.etag : null, value.cacheControlDirectives ? JSON.stringify(value.cacheControlDirectives) : null, value.vary ? JSON.stringify(value.vary) : null, value.cachedAt, value.staleAt));
         this.#prune();
       }
     }
@@ -21859,19 +22655,21 @@ var require_sqlite_cache_store = __commonJS(function(exports, module) {
       assertCacheValue(value);
       let size = 0;
       const body = [];
+      const coalescer = createBodyChunkCoalescer(body);
       const store = this;
       return new Writable({
         decodeStrings: true,
         write(chunk, encoding, callback) {
           size += chunk.byteLength;
           if (size <= store.#maxEntrySize) {
-            body.push(chunk);
+            coalescer.push(chunk);
           } else {
             this.destroy();
           }
           callback();
         },
         final(callback) {
+          coalescer.flush();
           store.set(key, { ...value, body });
           callback();
         }
@@ -21881,20 +22679,33 @@ var require_sqlite_cache_store = __commonJS(function(exports, module) {
       if (typeof key !== "object") {
         throw new TypeError(`expected key to be object, got ${typeof key}`);
       }
-      this.#deleteByUrlQuery.run(this.#makeValueUrl(key));
+      this.#lockSafe(() => this.#deleteByUrlQuery.run(this.#makeValueUrl(key)));
+    }
+    #lockSafe(fn) {
+      try {
+        return fn();
+      } catch (err) {
+        if (!isLockedError(err)) {
+          throw err;
+        }
+        return;
+      }
     }
     #prune() {
-      if (Number.isFinite(this.#maxCount) && this.size <= this.#maxCount) {
-        return 0;
+      if (Number.isFinite(this.#maxCount)) {
+        const size = this.#lockSafe(() => this.size);
+        if (size === undefined || size <= this.#maxCount) {
+          return 0;
+        }
       }
       {
-        const removed = this.#deleteExpiredValuesQuery.run(Date.now()).changes;
+        const removed = this.#lockSafe(() => this.#deleteExpiredValuesQuery.run(Date.now()).changes);
         if (removed) {
           return removed;
         }
       }
       {
-        const removed = this.#deleteOldValuesQuery?.run(Math.max(Math.floor(this.#maxCount * 0.1), 1)).changes;
+        const removed = this.#lockSafe(() => this.#deleteOldValuesQuery?.run(Math.max(Math.floor(this.#maxCount * 0.1), 1)).changes);
         if (removed) {
           return removed;
         }
@@ -22800,41 +23611,66 @@ var require_request2 = __commonJS(function(exports, module) {
   var { URLSerializer } = require_data_url();
   var { kConstruct } = require_symbols();
   var assert = __require("node:assert");
-  var { getMaxListeners, setMaxListeners, defaultMaxListeners } = __require("node:events");
-  var kAbortController = /* @__PURE__ */ Symbol("abortController");
-  var requestFinalizer = new FinalizationRegistry(({ signal, abort }) => {
-    signal.removeEventListener("abort", abort);
+  var requestFinalizer = new FinalizationRegistry(({ signal, reference }) => {
+    removeSignalFollower(signal, reference);
   });
-  var dependentControllerMap = new WeakMap;
-  var abortSignalHasEventHandlerLeakWarning;
-  try {
-    abortSignalHasEventHandlerLeakWarning = getMaxListeners(new AbortController().signal) > 0;
-  } catch {
-    abortSignalHasEventHandlerLeakWarning = false;
-  }
-  function buildAbort(acRef) {
-    return abort;
-    function abort() {
-      const ac = acRef.deref();
-      if (ac !== undefined) {
-        requestFinalizer.unregister(abort);
-        this.removeEventListener("abort", abort);
-        ac.abort(this.reason);
-        const controllerList = dependentControllerMap.get(ac.signal);
-        if (controllerList !== undefined) {
-          if (controllerList.size !== 0) {
-            for (const ref of controllerList) {
-              const ctrl = ref.deref();
-              if (ctrl !== undefined) {
-                ctrl.abort(this.reason);
-              }
-            }
-            controllerList.clear();
-          }
-          dependentControllerMap.delete(ac.signal);
-        }
-      }
+  var requestSignals = new WeakMap;
+  var signalFollowers = new WeakMap;
+  function removeSignalFollower(signal, reference) {
+    const followers = signalFollowers.get(signal);
+    if (followers instanceof Set) {
+      followers.delete(reference);
+      if (followers.size !== 0)
+        return;
     }
+    signal.removeEventListener("abort", abortSignalFollowers);
+    signalFollowers.delete(signal);
+  }
+  function abortSignalFollower(reference, reason) {
+    requestFinalizer.unregister(reference);
+    const ac = reference.deref();
+    if (ac !== undefined) {
+      requestSignals.delete(ac.signal);
+      ac.abort(reason);
+    }
+  }
+  function abortSignalFollowers() {
+    this.removeEventListener("abort", abortSignalFollowers);
+    const followers = signalFollowers.get(this);
+    if (followers instanceof Set) {
+      for (const reference of followers) {
+        abortSignalFollower(reference, this.reason);
+      }
+      followers.clear();
+    } else {
+      abortSignalFollower(followers, this.reason);
+    }
+    signalFollowers.delete(this);
+  }
+  function createDependentSignal(signal) {
+    const ac = new AbortController;
+    if (signal == null)
+      return ac.signal;
+    if (signal.aborted) {
+      ac.abort(signal.reason);
+      return ac.signal;
+    }
+    const reference = new WeakRef(ac);
+    const followers = signalFollowers.get(signal);
+    if (followers === undefined) {
+      util.addAbortListener(signal, abortSignalFollowers);
+      signalFollowers.set(signal, reference);
+    } else if (followers instanceof WeakRef) {
+      const controllers = new Set;
+      controllers.add(followers);
+      controllers.add(reference);
+      signalFollowers.set(signal, controllers);
+    } else {
+      followers.add(reference);
+    }
+    requestFinalizer.register(ac, { signal, reference }, reference);
+    requestSignals.set(ac.signal, { controller: ac, source: signal, reference });
+    return ac.signal;
   }
   var patchMethodWarning = false;
   var setRequestSignal;
@@ -22850,7 +23686,6 @@ var require_request2 = __commonJS(function(exports, module) {
     #dispatcher;
     #headers;
     #state;
-    #abortCleanup = null;
     constructor(input, init = undefined) {
       webidl.util.markAsUncloneable(this);
       if (input === kConstruct) {
@@ -23008,27 +23843,7 @@ var require_request2 = __commonJS(function(exports, module) {
         signal = init.signal;
       }
       this.#state = request;
-      const ac = new AbortController;
-      this.#signal = ac.signal;
-      if (signal != null) {
-        if (signal.aborted) {
-          ac.abort(signal.reason);
-        } else {
-          this[kAbortController] = ac;
-          const acRef = new WeakRef(ac);
-          const abort = buildAbort(acRef);
-          if (abortSignalHasEventHandlerLeakWarning && getMaxListeners(signal) === defaultMaxListeners) {
-            setMaxListeners(1500, signal);
-          }
-          const removeAbortListener = util.addAbortListener(signal, abort);
-          requestFinalizer.register(ac, { signal, abort }, abort);
-          this.#abortCleanup = () => {
-            requestFinalizer.unregister(abort);
-            removeAbortListener();
-            this.#abortCleanup = null;
-          };
-        }
-      }
+      this.#signal = createDependentSignal(signal);
       this.#headers = new Headers(kConstruct);
       setHeadersList(this.#headers, request.headersList);
       setHeadersGuard(this.#headers, "request");
@@ -23172,20 +23987,8 @@ var require_request2 = __commonJS(function(exports, module) {
         throw new TypeError("unusable");
       }
       const clonedRequest = cloneRequest(this.#state);
-      const ac = new AbortController;
-      if (this.signal.aborted) {
-        ac.abort(this.signal.reason);
-      } else {
-        let list = dependentControllerMap.get(this.signal);
-        if (list === undefined) {
-          list = new Set;
-          dependentControllerMap.set(this.signal, list);
-        }
-        const acRef = new WeakRef(ac);
-        list.add(acRef);
-        util.addAbortListener(ac.signal, buildAbort(acRef));
-      }
-      return fromInnerRequest(clonedRequest, this.#dispatcher, ac.signal, getHeadersGuard(this.#headers));
+      const signal = createDependentSignal(this.#signal);
+      return fromInnerRequest(clonedRequest, this.#dispatcher, signal, getHeadersGuard(this.#headers));
     }
     [nodeUtil.inspect.custom](depth, options) {
       if (options.depth === null) {
@@ -23231,7 +24034,12 @@ var require_request2 = __commonJS(function(exports, module) {
         request.#state = newState;
       };
       removeRequestAbortListener = (request) => {
-        request.#abortCleanup?.();
+        const state = requestSignals.get(request.#signal);
+        if (state !== undefined) {
+          requestSignals.delete(request.#signal);
+          requestFinalizer.unregister(state.reference);
+          removeSignalFollower(state.source, state.reference);
+        }
       };
       webidl.is.Request = (arg) => {
         return arg != null && typeof arg === "object" && #state in arg;
@@ -23487,7 +24295,7 @@ var require_subresource_integrity = __commonJS(function(exports, module) {
   }
   function parseMetadata(metadata) {
     const result = [];
-    for (const item of metadata.split(" ")) {
+    for (const item of metadata.split(/[\t\n\f\r ]+/)) {
       const expressionAndOptions = item.split("?", 1);
       const algorithmExpression = expressionAndOptions[0];
       let base64Value = "";
@@ -23605,7 +24413,7 @@ var require_fetch = __commonJS(function(exports, module) {
   var EE = __require("node:events");
   var { Readable, pipeline, finished, isErrored, isReadable } = __require("node:stream");
   var { addAbortListener, bufferToLowerCasedHeaderName } = require_util();
-  var { SocketError } = require_errors();
+  var { SocketError, InformationalError } = require_errors();
   var { dataURLProcessor, serializeAMimeType, minimizeSupportedMimeType } = require_data_url();
   var { getGlobalDispatcher } = require_global2();
   var { webidl } = require_webidl();
@@ -23662,7 +24470,7 @@ var require_fetch = __commonJS(function(exports, module) {
         return;
       }
       this.state = "aborted";
-      if (!error) {
+      if (error === undefined) {
         error = new DOMException("The operation was aborted.", "AbortError");
       }
       this.serializedAbortReason = error;
@@ -23731,8 +24539,7 @@ var require_fetch = __commonJS(function(exports, module) {
         cleanupAbortListeners();
       },
       processResponse,
-      dispatcher: getRequestDispatcher(requestObject),
-      requestObject
+      dispatcher: getRequestDispatcher(requestObject)
     });
     return p.promise;
   }
@@ -23791,8 +24598,7 @@ var require_fetch = __commonJS(function(exports, module) {
     processResponseEndOfBody,
     processResponseConsumeBody,
     useParallelQueue = false,
-    dispatcher = getGlobalDispatcher(),
-    requestObject = null
+    dispatcher = getGlobalDispatcher()
   }) {
     assert(dispatcher);
     let taskDestination = null;
@@ -23815,8 +24621,7 @@ var require_fetch = __commonJS(function(exports, module) {
       processResponseConsumeBody,
       processResponseEndOfBody,
       taskDestination,
-      crossOriginIsolatedCapability,
-      requestObject
+      crossOriginIsolatedCapability
     };
     assert(!request.body || request.body.stream);
     if (request.window === "client") {
@@ -24558,6 +25363,7 @@ var require_fetch = __commonJS(function(exports, module) {
                 }
               }
             }
+            this.nullBodyStatus = nullBodyStatus.includes(status);
             this.body = new Readable({ read: () => controller.resume() });
             const onError = (err) => this.onResponseError(controller, err);
             resolve({
@@ -24572,6 +25378,10 @@ var require_fetch = __commonJS(function(exports, module) {
             });
           },
           onResponseData(controller, chunk) {
+            if (this.nullBodyStatus) {
+              controller.abort(new InformationalError("response with null body status has content"));
+              return;
+            }
             if (fetchParams.controller.dump) {
               return;
             }
@@ -24591,6 +25401,10 @@ var require_fetch = __commonJS(function(exports, module) {
           onResponseError(controller, error) {
             if (this.abort) {
               fetchParams.controller.off("terminated", this.abort);
+            }
+            if (this.nullBodyStatus) {
+              this.body?.destroy();
+              return;
             }
             if (request.mode === "websocket" && allowH2 !== false && error?.code === "UND_ERR_INFO" && error?.message === "HTTP/2: Extended CONNECT protocol not supported by server") {
               resolve(dispatchWithProtocolPreference(body, false));
@@ -25040,8 +25854,10 @@ var require_cache3 = __commonJS(function(exports, module) {
         }
         return resultList;
       } catch (e) {
-        this.#relevantRequestResponseList.length = 0;
-        this.#relevantRequestResponseList = backupCache;
+        cache.length = 0;
+        for (let i = 0;i < backupCache.length; i++) {
+          cache.push(backupCache[i]);
+        }
         throw e;
       }
     }
@@ -26956,7 +27772,7 @@ var require_websocket = __commonJS(function(exports, module) {
   } = require_util5();
   var { establishWebSocketConnection, closeWebSocketConnection, failWebsocketConnection } = require_connection();
   var { ByteParser } = require_receiver();
-  var { kEnumerableProperty } = require_util();
+  var { kEnumerableProperty, kNonEnumerableProperty } = require_util();
   var { getGlobalDispatcher } = require_global2();
   var { ErrorEvent, CloseEvent, createFastMessageEvent } = require_events();
   var { SendQueue } = require_sender();
@@ -27056,10 +27872,12 @@ var require_websocket = __commonJS(function(exports, module) {
       this.#binaryType = "blob";
     }
     [kRef]() {
+      webidl.brandCheck(this, webidl.is.WebSocket);
       this.#refed = true;
       this.#handler.socket?.ref?.();
     }
     [kUnref]() {
+      webidl.brandCheck(this, webidl.is.WebSocket);
       this.#refed = false;
       this.#handler.socket?.unref?.();
     }
@@ -27331,6 +28149,8 @@ var require_websocket = __commonJS(function(exports, module) {
   WebSocket.CLOSING = WebSocket.prototype.CLOSING = states.CLOSING;
   WebSocket.CLOSED = WebSocket.prototype.CLOSED = states.CLOSED;
   Object.defineProperties(WebSocket.prototype, {
+    [kRef]: kNonEnumerableProperty,
+    [kUnref]: kNonEnumerableProperty,
     CONNECTING: staticPropertyDescriptors,
     OPEN: staticPropertyDescriptors,
     CLOSING: staticPropertyDescriptors,
@@ -34035,7 +34855,7 @@ function expand(template, context) {
       }
       expression.split(/,/g).forEach(function(variable) {
         var tmp = /([^:\*]*)(?::(\d+)|(\*))?/.exec(variable);
-        values.push(getValues(context, operator, tmp[1], tmp[2] || tmp[3]));
+        values.push(...getValues(context, operator, tmp[1], tmp[2] || tmp[3]));
       });
       if (operator && operator !== "+") {
         var separator = ",";
@@ -34325,7 +35145,21 @@ var customFormat = /^-?\d+n$/;
 var bigIntsStringify = /([\[:])?"(-?\d+)n"($|\s*[,\}\]])/g;
 var noiseStringify = /([\[:])?("-?\d+n+)n("$|"\s*[,\}\]])/g;
 var isUnstringifiable = (val) => val === undefined || typeof val === "function" || typeof val === "symbol";
-var isRawJSON = (val) => val !== null && typeof val === "object" && val.constructor && val.constructor.name === "RawJSON";
+var isRawJSON = (val) => typeof JSON.isRawJSON === "function" && JSON.isRawJSON(val);
+var decodeMarkedString = (value) => {
+  if (typeof value !== "string")
+    return value;
+  if (customFormat.test(value))
+    return BigInt(value.slice(0, -1));
+  if (noiseValue.test(value))
+    return value.slice(0, -1);
+  return value;
+};
+var applyUserReviver = (reviver, thisArg, key, value, context) => {
+  if (typeof reviver !== "function")
+    return value;
+  return reviver.call(thisArg, key, value, context);
+};
 var stringifyIteratively = (rootValue, replacer, spaceParam) => {
   let space = "";
   if (typeof spaceParam === "number") {
@@ -34335,21 +35169,12 @@ var stringifyIteratively = (rootValue, replacer, spaceParam) => {
   }
   const isFunctionReplacer = typeof replacer === "function";
   const propertyList = Array.isArray(replacer) ? new Set(replacer.map(String)) : null;
+  const supportsRawJSON = "rawJSON" in JSON;
   const prepareVal = (parent, key, val) => {
     const isObject = val !== null && typeof val === "object";
     const hasToJSON = isObject && typeof val.toJSON === "function";
     if (hasToJSON) {
       val = val.toJSON(key);
-    }
-    const isNoise = typeof val === "string" && noiseValue.test(val);
-    if (isNoise)
-      return val + "n";
-    const isBigInt = typeof val === "bigint";
-    if (isBigInt) {
-      const supportsRawJSON = "rawJSON" in JSON;
-      if (supportsRawJSON)
-        return JSON.rawJSON(val.toString());
-      return val.toString() + "n";
     }
     if (isFunctionReplacer) {
       val = replacer.call(parent, key, val);
@@ -34360,6 +35185,14 @@ var stringifyIteratively = (rootValue, replacer, spaceParam) => {
       if (isPrimitiveWrapper) {
         val = val.valueOf();
       }
+    }
+    if (!supportsRawJSON && typeof val === "string" && noiseValue.test(val)) {
+      return val + "n";
+    }
+    if (typeof val === "bigint") {
+      if (supportsRawJSON)
+        return JSON.rawJSON(val.toString());
+      return val.toString() + "n";
     }
     return val;
   };
@@ -34372,19 +35205,22 @@ var stringifyIteratively = (rootValue, replacer, spaceParam) => {
   if (isRootPrimitive || isRootNativeRawJSON) {
     return originalStringify(rootProcessed);
   }
-  const chunks = [];
-  let level = 0;
-  const stack = [
-    {
-      parent: { "": rootProcessed },
-      key: "",
-      val: rootProcessed,
-      isArray: Array.isArray(rootProcessed),
-      keys: Array.isArray(rootProcessed) ? null : Object.keys(rootProcessed),
+  const createStackNode = (parent, key, val) => {
+    const isArray = Array.isArray(val);
+    return {
+      parent,
+      key,
+      val,
+      isArray,
+      length: isArray ? val.length : 0,
+      keys: isArray ? null : Object.keys(val),
       index: 0,
       first: true
-    }
-  ];
+    };
+  };
+  const chunks = [];
+  let level = 0;
+  const stack = [createStackNode({ "": rootProcessed }, "", rootProcessed)];
   const visited = new WeakSet([rootProcessed]);
   while (stack.length > 0) {
     const node = stack[stack.length - 1];
@@ -34394,7 +35230,7 @@ var stringifyIteratively = (rootValue, replacer, spaceParam) => {
     }
     let isDone = false;
     if (node.isArray) {
-      if (node.index < node.val.length) {
+      if (node.index < node.length) {
         if (!node.first)
           chunks.push(",");
         if (space)
@@ -34414,15 +35250,7 @@ var stringifyIteratively = (rootValue, replacer, spaceParam) => {
               throw new TypeError("Converting circular structure to JSON");
             }
             visited.add(childVal);
-            stack.push({
-              parent: node.val,
-              key: String(node.index),
-              val: childVal,
-              isArray: Array.isArray(childVal),
-              keys: Array.isArray(childVal) ? null : Object.keys(childVal),
-              index: 0,
-              first: true
-            });
+            stack.push(createStackNode(node.val, String(node.index), childVal));
             node.first = false;
             node.index++;
           } else {
@@ -34459,15 +35287,7 @@ var stringifyIteratively = (rootValue, replacer, spaceParam) => {
             throw new TypeError("Converting circular structure to JSON");
           }
           visited.add(childVal);
-          stack.push({
-            parent: node.val,
-            key: k,
-            val: childVal,
-            isArray: Array.isArray(childVal),
-            keys: Array.isArray(childVal) ? null : Object.keys(childVal),
-            index: 0,
-            first: true
-          });
+          stack.push(createStackNode(node.val, k, childVal));
           node.first = false;
           break;
         } else {
@@ -34492,41 +35312,42 @@ var stringifyIteratively = (rootValue, replacer, spaceParam) => {
   }
   return chunks.join("");
 };
+var createStringifyReplacer = (replacer, mapBigInt, markNoise) => {
+  const isFunctionReplacer = typeof replacer === "function";
+  const propertyList = Array.isArray(replacer) ? new Set(replacer.map(String)) : null;
+  let isTopLevel = true;
+  return function(key, val) {
+    const isPlainHolderObject = typeof this === "object" && this !== null && !Array.isArray(this);
+    const isFilteredKey = !isTopLevel && propertyList !== null && isPlainHolderObject && !propertyList.has(String(key));
+    isTopLevel = false;
+    if (isFilteredKey)
+      return;
+    if (isFunctionReplacer) {
+      val = replacer.call(this, key, val);
+    }
+    if (markNoise && typeof val === "string" && noiseValue.test(val)) {
+      return val + "n";
+    }
+    if (typeof val === "bigint") {
+      return mapBigInt(val);
+    }
+    return val;
+  };
+};
 var JSONStringify = (value, replacer, space) => {
   try {
     const supportsRawJSON = "rawJSON" in JSON;
     if (supportsRawJSON) {
-      return originalStringify(value, (key, val) => {
-        if (typeof val === "bigint")
-          return JSON.rawJSON(val.toString());
-        const hasFunctionReplacer = typeof replacer === "function";
-        if (hasFunctionReplacer)
-          return replacer(key, val);
-        const isKeyInArrayReplacer = Array.isArray(replacer) && replacer.includes(key);
-        if (isKeyInArrayReplacer)
-          return val;
-        return val;
-      }, space);
+      return originalStringify(value, createStringifyReplacer(replacer, (val) => JSON.rawJSON(val.toString()), false), space);
     }
-    if (!value)
+    if (!value && typeof value !== "bigint") {
       return originalStringify(value, replacer, space);
-    const convertedToCustomJSON = originalStringify(value, (key, val) => {
-      const isNoise = typeof val === "string" && noiseValue.test(val);
-      if (isNoise)
-        return val.toString() + "n";
-      if (typeof val === "bigint")
-        return val.toString() + "n";
-      const hasFunctionReplacer = typeof replacer === "function";
-      if (hasFunctionReplacer)
-        return replacer(key, val);
-      const isKeyInArrayReplacer = Array.isArray(replacer) && replacer.includes(key);
-      if (isKeyInArrayReplacer)
-        return val;
-      return val;
-    }, space);
+    }
+    const convertedToCustomJSON = originalStringify(value, createStringifyReplacer(replacer, (val) => val.toString() + "n", true), space);
+    if (convertedToCustomJSON === undefined)
+      return;
     const processedJSON = convertedToCustomJSON.replace(bigIntsStringify, "$1$2$3");
-    const denoisedJSON = processedJSON.replace(noiseStringify, "$1$2$3");
-    return denoisedJSON;
+    return processedJSON.replace(noiseStringify, "$1$2$3");
   } catch (error) {
     if (error instanceof RangeError) {
       const convertedJSON = stringifyIteratively(value, replacer, space);
@@ -34556,37 +35377,35 @@ var isContextSourceSupported = () => {
     return false;
   }
 };
-var convertMarkedBigIntsReviver = (key, value, context, userReviver) => {
-  const isCustomFormatBigInt = typeof value === "string" && customFormat.test(value);
-  if (isCustomFormatBigInt)
-    return BigInt(value.slice(0, -1));
-  const isNoiseValue = typeof value === "string" && noiseValue.test(value);
-  if (isNoiseValue)
-    return value.slice(0, -1);
-  const hasUserReviver = typeof userReviver === "function";
-  if (!hasUserReviver)
-    return value;
-  return userReviver(key, value, context);
+var convertMarkedBigIntsReviver = function(key, value, context, userReviver) {
+  value = decodeMarkedString(value);
+  return applyUserReviver(userReviver, this, key, value, context);
 };
 var JSONParseV2 = (text, reviver) => {
-  return JSON.parse(text, (key, value, context) => {
+  return JSON.parse(text, function(key, value, context) {
     const isNumber = typeof value === "number";
-    const isOutOfBounds = value > Number.MAX_SAFE_INTEGER || value < Number.MIN_SAFE_INTEGER;
-    const isBigNumber = isNumber && isOutOfBounds;
-    const isInt = context && intRegex.test(context.source);
-    const isBigInt = isBigNumber && isInt;
+    const isBigNumber = isNumber && (value > Number.MAX_SAFE_INTEGER || value < Number.MIN_SAFE_INTEGER);
+    const hasSource = context !== undefined && typeof context.source === "string";
+    const isIntSource = hasSource && intRegex.test(context.source);
+    const isBigInt = isBigNumber && isIntSource;
     if (isBigInt)
-      return BigInt(context.source);
-    const hasCustomReviver = typeof reviver === "function";
-    if (!hasCustomReviver)
-      return value;
-    return reviver(key, value, context);
+      value = BigInt(context.source);
+    return applyUserReviver(reviver, this, key, value, context);
   });
 };
 var MAX_INT = Number.MAX_SAFE_INTEGER.toString();
 var MAX_DIGITS = MAX_INT.length;
 var stringsOrLargeNumbers = /"(?:[^"\\]|\\.)*"|-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/g;
 var noiseValueWithQuotes = /^"-?\d+n+"$/;
+var jsonWhitespace = new Set([" ", "\t", "\r", `
+`]);
+var isFollowedByColon = (text, startIndex) => {
+  let index = startIndex;
+  while (jsonWhitespace.has(text[index])) {
+    index++;
+  }
+  return text[index] === ":";
+};
 var applyReviverIteratively = (parsed, userReviver) => {
   const rootHolder = { "": parsed };
   const stack = [{ parent: rootHolder, key: "", visited: false }];
@@ -34604,26 +35423,18 @@ var applyReviverIteratively = (parsed, userReviver) => {
       }
     } else {
       const { parent, key } = node;
-      let value = parent[key];
-      if (typeof value === "string") {
-        const isCustomFormatBigInt = customFormat.test(value);
-        if (isCustomFormatBigInt) {
-          value = BigInt(value.slice(0, -1));
-        } else {
-          const isNoise = noiseValue.test(value);
-          if (isNoise)
-            value = value.slice(0, -1);
-        }
-      }
-      const hasUserReviver = typeof userReviver === "function";
-      if (hasUserReviver) {
-        value = userReviver.call(parent, key, value);
-      }
+      let value = decodeMarkedString(parent[key]);
+      value = applyUserReviver(userReviver, parent, key, value);
       const isDeleted = value === undefined;
       if (isDeleted) {
-        delete parent[key];
+        Reflect.deleteProperty(parent, key);
       } else {
-        parent[key] = value;
+        Reflect.defineProperty(parent, key, {
+          value,
+          writable: true,
+          enumerable: true,
+          configurable: true
+        });
       }
       stack.pop();
     }
@@ -34631,11 +35442,16 @@ var applyReviverIteratively = (parsed, userReviver) => {
   return rootHolder[""];
 };
 var serializeBigInts = (text) => {
-  return text.replace(stringsOrLargeNumbers, (match, digits, fractional, exponential) => {
+  return text.replace(stringsOrLargeNumbers, (match, digits, fractional, exponential, offset) => {
     const isString = match[0] === '"';
     const isNoise = isString && noiseValueWithQuotes.test(match);
-    if (isNoise)
-      return match.substring(0, match.length - 1) + 'n"';
+    if (isNoise) {
+      const afterMatch = offset + match.length;
+      const isPropertyName = isFollowedByColon(text, afterMatch);
+      if (isPropertyName)
+        return match;
+      return match.slice(0, -1) + 'n"';
+    }
     const hasFractionalOrExponential = fractional || exponential;
     const isLessThanMaxSafeInt = digits && (digits.length < MAX_DIGITS || digits.length === MAX_DIGITS && digits <= MAX_INT);
     const isStandardValue = isString || hasFractionalOrExponential || isLessThanMaxSafeInt;
@@ -34644,16 +35460,34 @@ var serializeBigInts = (text) => {
     return '"' + match + 'n"';
   });
 };
+var createGuardedReviver = (reviver, onError) => {
+  if (typeof reviver !== "function")
+    return reviver;
+  return function(...args) {
+    try {
+      return Reflect.apply(reviver, this, args);
+    } catch (error) {
+      onError();
+      throw error;
+    }
+  };
+};
 var JSONParse = (text, reviver) => {
-  if (!text)
+  if (typeof text !== "string" || !text)
     return originalParse(text, reviver);
+  let reviverFailed = false;
+  const guardedReviver = createGuardedReviver(reviver, () => {
+    reviverFailed = true;
+  });
   try {
     if (isContextSourceSupported())
-      return JSONParseV2(text, reviver);
+      return JSONParseV2(text, guardedReviver);
     const serializedData = serializeBigInts(text);
-    return originalParse(serializedData, (key, value, context) => convertMarkedBigIntsReviver(key, value, context, reviver));
+    return originalParse(serializedData, function(key, value, context) {
+      return convertMarkedBigIntsReviver.call(this, key, value, context, guardedReviver);
+    });
   } catch (error) {
-    if (error instanceof RangeError) {
+    if (error instanceof RangeError && !reviverFailed) {
       const serializedData = serializeBigInts(text);
       const parsed = originalParse(serializedData);
       return applyReviverIteratively(parsed, reviver);
@@ -34690,7 +35524,7 @@ class RequestError extends Error {
 }
 
 // node_modules/@octokit/request/dist-bundle/index.js
-var VERSION2 = "10.0.16";
+var VERSION2 = "10.0.19";
 var defaults_default = {
   headers: {
     "user-agent": `octokit-request.js/${VERSION2} ${getUserAgent()}`
@@ -34754,10 +35588,7 @@ async function fetchWrapper(requestOptions) {
   }
   const status = fetchResponse.status;
   const url = fetchResponse.url;
-  const responseHeaders = {};
-  for (const [key, value] of fetchResponse.headers) {
-    responseHeaders[key] = value;
-  }
+  const responseHeaders = Object.fromEntries(fetchResponse.headers);
   const octokitResponse = {
     url,
     status,
@@ -34819,7 +35650,7 @@ async function getResponseData(response) {
   }
 }
 function isJSONResponse(mimetype) {
-  return mimetype.type === "application/json" || mimetype.type === "application/scim+json";
+  return mimetype.type === "application/json" || mimetype.type === "application/graphql-response+json" || mimetype.type === "application/scim+json";
 }
 function toErrorMessage(data) {
   if (typeof data === "string") {
@@ -34831,9 +35662,9 @@ function toErrorMessage(data) {
   if (typeof data === "object" && data !== null && "message" in data) {
     const objectData = data;
     const suffix = "documentation_url" in objectData ? ` - ${objectData.documentation_url}` : "";
-    return Array.isArray(objectData.errors) ? `${objectData.message}: ${objectData.errors.map((v) => JSON.stringify(v)).join(", ")}${suffix}` : `${objectData.message}${suffix}`;
+    return Array.isArray(objectData.errors) ? `${objectData.message}: ${objectData.errors.map((v) => JSONStringify(v)).join(", ")}${suffix}` : `${objectData.message}${suffix}`;
   }
-  return `Unknown error: ${JSON.stringify(data)}`;
+  return `Unknown error: ${JSONStringify(data)}`;
 }
 function withDefaults2(oldEndpoint, newDefaults) {
   const endpoint2 = oldEndpoint.defaults(newDefaults);
