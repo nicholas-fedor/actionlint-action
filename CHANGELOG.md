@@ -10,12 +10,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Pin examples to the latest release by @github-actions[bot] in [#335](https://github.com/nicholas-fedor/actionlint-action/pull/335)
+
+### Chores
+
+- Update peter-evans/create-pull-request action to v8.1.5 by @renovate[bot] in [#336](https://github.com/nicholas-fedor/actionlint-action/pull/336)
+
+## [1.0.21] - 2026-12-28
+
+### Changed
+
 - Pin examples to the latest release by @github-actions[bot] in [#329](https://github.com/nicholas-fedor/actionlint-action/pull/329)
 - Pin README examples to the latest release by @nicholas-fedor in [#327](https://github.com/nicholas-fedor/actionlint-action/pull/327)
 - Release only after the bundle is rebuilt by @nicholas-fedor in [#325](https://github.com/nicholas-fedor/actionlint-action/pull/325)
 
 ### Chores
 
+- Rebuild dist/index.js by @github-actions[bot] in [#334](https://github.com/nicholas-fedor/actionlint-action/pull/334)
 - Lock file maintenance by @renovate[bot] in [#332](https://github.com/nicholas-fedor/actionlint-action/pull/332)
 - Update codecov/codecov-action action to v7.2.0 by @renovate[bot] in [#330](https://github.com/nicholas-fedor/actionlint-action/pull/330)
 
@@ -352,7 +363,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Compare Releases
 
-- [unreleased](https://github.com/nicholas-fedor/actionlint-action/compare/v1.0.20...HEAD)
+- [unreleased](https://github.com/nicholas-fedor/actionlint-action/compare/v1.0.21...HEAD)
+- [1.0.21](https://github.com/nicholas-fedor/actionlint-action/compare/v1.0.20...v1.0.21)
 - [1.0.20](https://github.com/nicholas-fedor/actionlint-action/compare/v1.0.19...v1.0.20)
 - [1.0.19](https://github.com/nicholas-fedor/actionlint-action/compare/v1.0.18...v1.0.19)
 - [1.0.18](https://github.com/nicholas-fedor/actionlint-action/compare/v1.0.17...v1.0.18)
