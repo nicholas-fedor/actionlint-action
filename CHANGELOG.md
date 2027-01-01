@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update peter-evans/create-pull-request action to v8.1.6 by @renovate[bot] in [#338](https://github.com/nicholas-fedor/actionlint-action/pull/338)
 - Update peter-evans/create-pull-request action to v8.1.5 by @renovate[bot] in [#336](https://github.com/nicholas-fedor/actionlint-action/pull/336)
 
 ## [1.0.21] - 2026-12-28
